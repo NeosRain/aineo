@@ -1,0 +1,9 @@
+[package]
+name = "aineo-core"
+description = "aineo 核心库：软件目录、清单、安装与启动"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

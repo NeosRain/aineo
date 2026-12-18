@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+description = "开发工作流命令（门禁、派单、合入），只用标准库"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

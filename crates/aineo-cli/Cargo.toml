@@ -1,0 +1,16 @@
+[package]
+name = "aineo-cli"
+description = "aineo 命令行"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aineo"
+path = "src/main.rs"
+
+[dependencies]
+aineo-core = { path = "../aineo-core" }
+
+[lints]
+workspace = true

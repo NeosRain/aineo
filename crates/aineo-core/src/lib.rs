@@ -1,0 +1,18 @@
+//! aineo 核心库：软件目录、清单、安装与启动。
+//! CLI、MCP Server 和 GUI 都只调用这里，人和 Agent 走的是同一套逻辑。
+
+/// 当前版本号，与工作区 Cargo.toml 一致。
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 查询版本号得到工作区版本() {
+        // 场景：任何时候，查询版本号，应该得到工作区 Cargo.toml 里写的版本
+        assert_eq!(version(), "0.0.1");
+    }
+}
