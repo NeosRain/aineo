@@ -2,6 +2,7 @@
 
 use aineo_core::{
     home::{Home, resolve_home},
+    install::{self, InstallOptions, UpdateOutcome},
     registry::{self, RegisterOptions},
 };
 use clap::{Parser, Subcommand};
@@ -17,6 +18,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 从 GitHub 安装软件
+    Install {
+        /// owner/name 或 GitHub 仓库地址
+        repo: String,
+        #[arg(long)]
+        id: Option<String>,
+        /// Release 资产文件名
+        #[arg(long)]
+        asset: Option<String>,
+        /// 入口命令，例如 "python main.py"
+        #[arg(long)]
+        entry: Option<String>,
+        /// 允许安装缺少 SHA256 校验值的资产
+        #[arg(long)]
+        no_verify: bool,
+    },
+    /// 更新从 GitHub 安装的软件
+    Update { id: String },
     /// 列出已登记的软件
     List {
         #[arg(long)]
@@ -85,6 +104,33 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Install {
+            repo,
+            id,
+            asset,
+            entry,
+            no_verify,
+        } => {
+            let app = install::install(
+                &home,
+                &repo,
+                InstallOptions {
+                    id,
+                    asset,
+                    entry,
+                    no_verify,
+                },
+            )?;
+            println!("已安装：{} {}", app.manifest.id, app.manifest.version);
+            show_install(&app);
+        }
+        Command::Update { id } => {
+            match install::update(&home, &id)? {
+                UpdateOutcome::UpToDate => println!("{id} 已是最新，无需更新"),
+                UpdateOutcome::Updated { from, to } => println!("已更新：{id} {from} → {to}"),
+            }
+            show_install(&registry::info(&home, &id)?);
+        }
         Command::Version => println!("aineo {}", aineo_core::version()),
         Command::List { json } => {
             let scan = registry::scan(&home);
@@ -137,4 +183,23 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn show_install(app: &registry::App) {
+    use aineo_core::manifest::Source;
+    println!("软件文件夹：{}", app.dir.display());
+    match &app.manifest.source {
+        Source::GithubRelease {
+            asset, verified, ..
+        } => {
+            let status = if *verified {
+                "SHA256 已校验"
+            } else {
+                "未校验"
+            };
+            println!("资产：{asset}（{status}）");
+        }
+        Source::Git { rev, .. } => println!("Git 提交：{rev}（无 Release 资产）"),
+        _ => {}
+    }
 }

@@ -111,3 +111,18 @@ fn 命令行能指定入口拷贝登记并彻底卸载() {
     assert!(!root.join("apps/demo").exists());
     assert!(src.join("my script.py").is_file());
 }
+
+#[test]
+fn 帮助列出安装参数与更新命令() {
+    // 场景：查看安装和更新帮助，能发现所有可用的参数
+    let tmp = tempfile::tempdir().unwrap();
+    let out = aineo(tmp.path(), &["install", "--help"]);
+    assert!(out.status.success(), "{out:?}");
+    let help = String::from_utf8(out.stdout).unwrap();
+    for flag in ["--id", "--asset", "--entry", "--no-verify"] {
+        assert!(help.contains(flag), "{help}");
+    }
+    let out = aineo(tmp.path(), &["update", "--help"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8(out.stdout).unwrap().contains("<ID>"));
+}

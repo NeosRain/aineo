@@ -47,16 +47,16 @@ pub enum Error {
     Missing(String),
 }
 
-type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     |source| Error::Io {
         path: path.to_owned(),
         source,
     }
 }
 
-fn invalid(path: &Path, reason: impl Into<String>) -> Error {
+pub(crate) fn invalid(path: &Path, reason: impl Into<String>) -> Error {
     Error::Invalid {
         path: path.to_owned(),
         reason: reason.into(),
@@ -72,7 +72,7 @@ fn optional<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>> {
 }
 
 // 从已规范化的父目录逐层检查，禁止经符号链接、目录联接或别名跳转。
-fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
+pub(crate) fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
     let Some(meta) = optional(path, path.symlink_metadata())? else {
         return Ok(None);
     };
@@ -149,6 +149,15 @@ fn scan_into(home: &Home, result: &mut Scan) -> Result<()> {
     };
     for entry in fs::read_dir(&apps).map_err(io_error(&apps))? {
         match entry {
+            Ok(entry)
+                if entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.strip_prefix(".staging-"))
+                    .is_some_and(is_valid_id) =>
+            {
+                continue;
+            }
             Ok(entry) => match read_app(&entry.path()) {
                 Ok(Some(app)) => result.apps.push(app),
                 Ok(None) => {}
@@ -182,7 +191,7 @@ fn detect_program(src: &Path) -> Result<String> {
     program.ok_or_else(|| invalid(src, "顶层没有 exe，请用 --entry 指定入口"))
 }
 
-fn resolve_entry(src: &Path, entry: Option<&str>) -> Result<(String, Vec<String>)> {
+pub(crate) fn resolve_entry(src: &Path, entry: Option<&str>) -> Result<(String, Vec<String>)> {
     let Some(command) = entry else {
         return Ok((detect_program(src)?, Vec::new()));
     };
@@ -210,9 +219,15 @@ fn prepare_apps(home: &Home, src: &Path) -> Result<PathBuf> {
             break;
         }
     }
-    fs::create_dir_all(&root).map_err(io_error(&root))?;
-    let apps = root.canonicalize().map_err(io_error(&root))?.join("apps");
-    if apps.starts_with(src) {
+    ensure_apps(&root, Some(src))
+}
+
+pub(crate) fn ensure_apps(root: &Path, src: Option<&Path>) -> Result<PathBuf> {
+    fs::create_dir_all(root).map_err(io_error(root))?;
+    let apps = root.canonicalize().map_err(io_error(root))?.join("apps");
+    if let Some(src) = src
+        && apps.starts_with(src)
+    {
         return Err(invalid(src, "不能在原文件夹内登记软件"));
     }
     if checked_child(&apps)?.is_none() {
@@ -313,7 +328,7 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
     Ok(App { dir, manifest })
 }
 
-fn remove_tree(dir: &Path) -> Result<()> {
+pub(crate) fn remove_tree(dir: &Path) -> Result<()> {
     if checked_child(dir)?.is_some() {
         fs::remove_dir_all(dir).map_err(io_error(dir))?;
     }
@@ -321,8 +336,8 @@ fn remove_tree(dir: &Path) -> Result<()> {
 }
 
 // 先完整检查待删内容，避免发现越界链接时清单已经被删。
-fn check_tree(path: &Path) -> Result<bool> {
-    let meta = checked_child(path)?.ok_or_else(|| invalid(path, "卸载时路径已消失"))?;
+pub(crate) fn check_tree(path: &Path) -> Result<bool> {
+    let meta = checked_child(path)?.ok_or_else(|| invalid(path, "检查时路径已消失"))?;
     if meta.is_dir() {
         for entry in fs::read_dir(path).map_err(io_error(path))? {
             check_tree(&entry.map_err(io_error(path))?.path())?;
