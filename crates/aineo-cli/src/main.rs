@@ -2,6 +2,7 @@
 
 use aineo_core::{
     home::{Home, resolve_home},
+    launch::{self, Launched, Mode, RunState},
     registry::{self, RegisterOptions},
 };
 use clap::{Parser, Subcommand};
@@ -47,6 +48,15 @@ enum Command {
         #[arg(long)]
         purge: bool,
     },
+    /// 启动软件，默认在后台运行
+    Run {
+        id: String,
+        /// 在前台等待软件退出
+        #[arg(long)]
+        wait: bool,
+    },
+    /// 停止后台运行的软件
+    Stop { id: String },
     /// 显示版本
     Version,
 }
@@ -87,18 +97,39 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         Command::Version => println!("aineo {}", aineo_core::version()),
         Command::List { json } => {
-            let scan = registry::scan(&home);
+            let mut scan = registry::scan(&home);
+            let mut apps = Vec::new();
+            for app in scan.apps {
+                let m = app.manifest;
+                let running = match launch::try_status(&home, &m.id) {
+                    Ok(state) => matches!(state, RunState::Running { .. }),
+                    Err(error) => {
+                        scan.errors.push(registry::ScanError {
+                            folder: m.id.clone(),
+                            reason: error.to_string(),
+                        });
+                        false
+                    }
+                };
+                if json {
+                    apps.push(json!({
+                        "id": m.id, "name": m.name, "version": m.version,
+                        "source": m.source.kind(), "cwd": m.run.cwd, "running": running
+                    }));
+                } else {
+                    let label = if running { "  运行中" } else { "" };
+                    println!(
+                        "{}  {}  {}  {}{label}",
+                        m.id,
+                        m.name,
+                        m.version,
+                        m.source.kind()
+                    );
+                }
+            }
             if json {
-                let apps: Vec<_> = scan.apps.iter().map(|app| {
-                    let m = &app.manifest;
-                    json!({"id":m.id, "name":m.name, "version":m.version, "source":m.source.kind(), "cwd":m.run.cwd})
-                }).collect();
                 println!("{}", json!({"apps":apps, "errors":scan.errors}));
             } else {
-                for app in scan.apps {
-                    let m = app.manifest;
-                    println!("{}  {}  {}  {}", m.id, m.name, m.version, m.source.kind());
-                }
                 for error in scan.errors {
                     println!("! {}：{}", error.folder, error.reason);
                 }
@@ -107,7 +138,12 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
         Command::Info { id, json } => {
             let m = registry::info(&home, &id)?.manifest;
             if json {
-                println!("{}", serde_json::to_string(&m)?);
+                let mut info = serde_json::to_value(&m)?;
+                info["running"] = json!(matches!(
+                    launch::status(&home, &id),
+                    RunState::Running { .. }
+                ));
+                println!("{info}");
             } else {
                 println!("{}  {}  {}  {}", m.id, m.name, m.version, m.source.kind());
                 println!("说明：{}", m.description);
@@ -134,6 +170,17 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
         Command::Uninstall { id, purge } => {
             registry::uninstall(&home, &id, purge)?;
             println!("已卸载：{id}");
+        }
+        Command::Run { id, wait } => {
+            let mode = if wait { Mode::Wait } else { Mode::Detached };
+            match launch::launch(&home, &id, mode)? {
+                Launched::Detached { pid } => println!("已启动：{id}（pid {pid}）"),
+                Launched::Exited { code } => std::process::exit(code),
+            }
+        }
+        Command::Stop { id } => {
+            launch::stop(&home, &id)?;
+            println!("已停止：{id}");
         }
     }
     Ok(())

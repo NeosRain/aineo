@@ -49,14 +49,14 @@ pub enum Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     |source| Error::Io {
         path: path.to_owned(),
         source,
     }
 }
 
-fn invalid(path: &Path, reason: impl Into<String>) -> Error {
+pub(crate) fn invalid(path: &Path, reason: impl Into<String>) -> Error {
     Error::Invalid {
         path: path.to_owned(),
         reason: reason.into(),
@@ -72,7 +72,7 @@ fn optional<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>> {
 }
 
 // 从已规范化的父目录逐层检查，禁止经符号链接、目录联接或别名跳转。
-fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
+pub(crate) fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
     let Some(meta) = optional(path, path.symlink_metadata())? else {
         return Ok(None);
     };
