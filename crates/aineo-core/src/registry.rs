@@ -295,6 +295,7 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
         id,
         name: name.to_owned(),
         version: String::new(),
+        tags: Vec::new(),
         description: String::new(),
         run: Run {
             program,

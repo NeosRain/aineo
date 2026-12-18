@@ -39,6 +39,17 @@ pub fn run(args: &[String]) -> Res {
     let wt = worktree(&main, &id)?;
     // Codex 沙箱不能联网：依赖由派单方先拉好
     sh(&wt, "cargo", &["fetch"])?;
+    // 新工作树没有 node_modules：从本机 pnpm 仓库装好，沙箱里才能构建和测前端
+    if wt.join("apps/desktop/package.json").is_file() {
+        let pnpm = ["--dir", "apps/desktop", "install", "--frozen-lockfile"];
+        if cfg!(windows) {
+            let mut args = vec!["/C", "pnpm"];
+            args.extend(pnpm);
+            sh(&wt, "cmd", &args)?;
+        } else {
+            sh(&wt, "pnpm", &pnpm)?;
+        }
+    }
     sh(
         &main,
         "cargo",

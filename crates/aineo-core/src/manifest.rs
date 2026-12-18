@@ -9,6 +9,9 @@ pub struct Manifest {
     pub version: String,
     #[serde(default)]
     pub description: String,
+    /// 标签：GUI 按它分组；没有标签的归「未分类」。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub run: Run,
     pub source: Source,
 }

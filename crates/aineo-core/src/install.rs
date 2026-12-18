@@ -216,6 +216,7 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             id: id.clone(),
             name: entry.name.unwrap_or_else(|| name.to_owned()),
             version,
+            tags: Vec::new(),
             description: entry.description,
             run: entry.run,
             source,
