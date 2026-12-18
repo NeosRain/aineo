@@ -1,0 +1,344 @@
+use super::*;
+use crate::{home::Home, manifest::Source};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tempfile::TempDir;
+
+fn setup() -> (TempDir, Home, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = Home::new(tmp.path().join("root"));
+    let src = tmp.path().join("My Tool_v2");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("Tool.exe"), b"exe").unwrap();
+    (tmp, home, src)
+}
+
+const VALID: &str = r#"
+id = "demo"
+name = "示例"
+version = "2.1"
+description = ""
+[run]
+program = "demo.exe"
+args = []
+cwd = "app"
+[source]
+kind = "copy"
+"#;
+
+fn manifest(home: &Home, folder: &str, content: &str) {
+    let dir = home.apps_dir().join(folder);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("aineo.toml"), content).unwrap();
+}
+
+#[test]
+fn 合法清单的软件被列出() {
+    // 场景：多个软件各有合法清单时，按 ID 排序列出名字、版本和来源
+    let (_tmp, home, _) = setup();
+    manifest(&home, "demo", VALID);
+    manifest(&home, "abc", &VALID.replace("demo", "abc"));
+    let result = scan(&home);
+    assert!(result.errors.is_empty());
+    assert_eq!(result.apps.len(), 2);
+    assert_eq!(result.apps[0].manifest.id, "abc");
+    let m = &result.apps[1].manifest;
+    assert_eq!(m.id, "demo");
+    assert_eq!(m.name, "示例");
+    assert_eq!(m.version, "2.1");
+    assert_eq!(m.source, Source::Copy);
+}
+
+#[test]
+fn 清单写错的软件单独报错不影响其他() {
+    // 场景：格式错误、缺入口、空程序、非法或不一致的 ID 各自报错，正常软件仍列出
+    let (_tmp, home, _) = setup();
+    manifest(&home, "demo", VALID);
+    manifest(&home, "bad", "[");
+    manifest(
+        &home,
+        "missing",
+        "id = 'missing'\nname = 'x'\n[source]\nkind = 'copy'",
+    );
+    manifest(
+        &home,
+        "empty",
+        &VALID.replace("demo.exe", " ").replace("demo", "empty"),
+    );
+    manifest(&home, "bad_id", &VALID.replace("demo", "bad_id"));
+    manifest(&home, "wrong", VALID);
+    let result = scan(&home);
+    assert_eq!(result.apps.len(), 1);
+    assert_eq!(result.apps[0].manifest.id, "demo");
+    assert_eq!(result.errors.len(), 5);
+    for folder in ["bad", "missing", "empty", "bad_id", "wrong"] {
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.folder == folder && !e.reason.is_empty())
+        );
+    }
+}
+
+#[test]
+fn 没有清单的文件夹被忽略() {
+    // 场景：首次使用或只有无清单文件夹时，列表和错误都为空
+    let (_tmp, home, _) = setup();
+    assert!(scan(&home).errors.is_empty());
+    fs::create_dir_all(home.apps_dir().join("demo/config")).unwrap();
+    let result = scan(&home);
+    assert!(result.apps.is_empty() && result.errors.is_empty());
+}
+
+#[test]
+fn 原地登记只写清单不动原文件夹() {
+    // 场景：顶层只有一个 exe 时，默认登记指向原处，软件文件夹只有清单
+    let (_tmp, home, src) = setup();
+    register(&home, &src, RegisterOptions::default()).unwrap();
+    let dir = home.apps_dir().join("my-tool-v2");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    assert!(dir.join("aineo.toml").is_file());
+    let m = &scan(&home).apps[0].manifest;
+    assert_eq!(m.name, "My Tool_v2");
+    assert_eq!(m.run.program, "Tool.exe");
+    assert!(m.run.args.is_empty());
+    assert_eq!(m.run.cwd, src.canonicalize().unwrap());
+    assert_eq!(
+        m.source,
+        Source::Local {
+            path: src.canonicalize().unwrap()
+        }
+    );
+    assert_eq!(fs::read_dir(&src).unwrap().count(), 1);
+    assert_eq!(fs::read(src.join("Tool.exe")).unwrap(), b"exe");
+}
+
+#[test]
+fn 多个exe且没指定入口时不登记() {
+    // 场景：顶层存在多个 exe 时，提示指定入口并且不留下软件文件夹
+    let (_tmp, home, src) = setup();
+    fs::write(src.join("Other.EXE"), "").unwrap();
+    let err = register(&home, &src, RegisterOptions::default()).unwrap_err();
+    assert!(err.to_string().contains("--entry"));
+    assert!(!home.apps_dir().join("my-tool-v2").exists());
+}
+
+#[test]
+fn 原文件夹正是apps时拒绝写回() {
+    // 场景：把 apps 自身当作原文件夹登记时，不应向原处添加清单
+    let (_tmp, home, _) = setup();
+    let src = home.apps_dir();
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("demo.exe"), "").unwrap();
+    assert!(register(&home, &src, RegisterOptions::default()).is_err());
+    assert_eq!(fs::read_dir(&src).unwrap().count(), 1);
+}
+
+#[test]
+fn 空程序和引号不完整的入口不能登记() {
+    // 场景：显式入口无效时，提示修正命令且不回退到自动发现
+    let (_tmp, home, src) = setup();
+    for entry in ["  ", "'' arg", "python 'unfinished"] {
+        let options = RegisterOptions {
+            entry: Some(entry.into()),
+            ..Default::default()
+        };
+        let err = register(&home, &src, options).unwrap_err();
+        assert!(err.to_string().contains("--entry"));
+        assert!(!home.apps_dir().join("my-tool-v2").exists());
+    }
+}
+
+#[test]
+fn 拷贝登记没有配置时卸载不留空目录() {
+    // 场景：拷贝登记尚未产生配置时，普通卸载删除整个软件文件夹
+    let (_tmp, home, src) = setup();
+    register(&home, &src, copy_options()).unwrap();
+    uninstall(&home, "my-tool-v2", false).unwrap();
+    assert!(!home.apps_dir().join("my-tool-v2").exists());
+}
+
+fn link_dir(target: &Path, link: PathBuf) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        // 普通用户可以建立目录联接，不要求开启开发者模式。
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop"])
+            .env("TEST_LINK", link)
+            .env("TEST_TARGET", target)
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
+fn 外部链接不能用于拷贝或卸载() {
+    // 场景：来源或软件文件夹内有越界链接时，拒绝拷贝和卸载，保护外部文件
+    let (tmp, home, src) = setup();
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("data"), "keep").unwrap();
+    link_dir(&outside, src.join("link"));
+    assert!(register(&home, &src, copy_options()).is_err());
+    assert!(!home.apps_dir().join("my-tool-v2").exists());
+    manifest(&home, "demo", VALID);
+    link_dir(&outside, home.apps_dir().join("demo/app"));
+    assert!(uninstall(&home, "demo", true).is_err());
+    assert!(home.apps_dir().join("demo/aineo.toml").is_file());
+    assert_eq!(fs::read(outside.join("data")).unwrap(), b"keep");
+}
+
+#[test]
+fn 管理目录链接到外部时不读写外部软件() {
+    // 场景：apps 指向外部时，扫描报告错误，登记和卸载不得改动链接目标
+    let (tmp, home, src) = setup();
+    let other = Home::new(tmp.path().join("other"));
+    manifest(&other, "demo", VALID);
+    fs::create_dir(&home.root).unwrap();
+    link_dir(&other.apps_dir(), home.apps_dir());
+    let result = scan(&home);
+    assert!(result.apps.is_empty());
+    assert_eq!(result.errors.len(), 1);
+    assert!(register(&home, &src, RegisterOptions::default()).is_err());
+    assert!(uninstall(&home, "demo", true).is_err());
+    assert!(other.apps_dir().join("demo/aineo.toml").is_file());
+    assert!(!other.apps_dir().join("my-tool-v2").exists());
+}
+
+#[test]
+fn 子文件夹里的exe不作为入口() {
+    // 场景：只有子文件夹中存在 exe 时，拒绝自动登记并提示指定入口
+    let (tmp, home, _) = setup();
+    let err = register(&home, tmp.path(), RegisterOptions::default()).unwrap_err();
+    assert!(err.to_string().contains("--entry"));
+}
+
+fn copy_options() -> RegisterOptions {
+    RegisterOptions {
+        copy: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn 加copy时本体复制进app目录() {
+    // 场景：拷贝登记时，顶层和子文件夹一起复制，入口相对软件文件夹
+    let (_tmp, home, src) = setup();
+    fs::create_dir(src.join("nested")).unwrap();
+    fs::write(src.join("nested/data"), b"data").unwrap();
+    register(&home, &src, copy_options()).unwrap();
+    let m = &scan(&home).apps[0].manifest;
+    assert_eq!(m.source, Source::Copy);
+    assert_eq!(m.run.cwd, Path::new("app"));
+    let app = home.apps_dir().join("my-tool-v2/app");
+    assert_eq!(fs::read(app.join("Tool.exe")).unwrap(), b"exe");
+    assert_eq!(fs::read(app.join("nested/data")).unwrap(), b"data");
+    assert!(src.join("Tool.exe").is_file());
+}
+
+#[test]
+fn 已占用的id优先提示更换且不覆盖配置() {
+    // 场景：同名软件文件夹只剩配置且新来源没有 exe 时，优先提示换 ID 并保护配置
+    let (_tmp, home, src) = setup();
+    let dir = home.apps_dir().join("my-tool-v2/config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("settings"), "keep").unwrap();
+    fs::remove_file(src.join("Tool.exe")).unwrap();
+    let error = register(&home, &src, copy_options()).unwrap_err();
+    assert!(error.to_string().contains("--id"));
+    assert_eq!(fs::read(dir.join("settings")).unwrap(), b"keep");
+}
+
+#[test]
+fn id重名时拒绝登记() {
+    // 场景：默认 ID 已被占用时，提示改用 --id 并保留已有清单
+    let (_tmp, home, src) = setup();
+    register(&home, &src, RegisterOptions::default()).unwrap();
+    let err = register(&home, &src, copy_options()).unwrap_err();
+    assert!(err.to_string().contains("--id"));
+    assert!(matches!(
+        scan(&home).apps[0].manifest.source,
+        Source::Local { .. }
+    ));
+}
+
+#[test]
+fn 卸载原地登记的软件不碰原文件夹() {
+    // 场景：原地登记后有日志时，卸载只移除软件文件夹，保留原文件夹
+    let (_tmp, home, src) = setup();
+    register(&home, &src, RegisterOptions::default()).unwrap();
+    let dir = home.apps_dir().join("my-tool-v2");
+    fs::create_dir(dir.join("logs")).unwrap();
+    uninstall(&home, "my-tool-v2", false).unwrap();
+    assert!(!dir.exists());
+    assert_eq!(fs::read(src.join("Tool.exe")).unwrap(), b"exe");
+}
+
+#[test]
+fn 卸载拷贝登记的软件保留配置_加purge全删() {
+    // 场景：拷贝登记后普通卸载只留配置，彻底卸载连配置一起删除
+    for purge in [false, true] {
+        let (_tmp, home, src) = setup();
+        register(&home, &src, copy_options()).unwrap();
+        let dir = home.apps_dir().join("my-tool-v2");
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(dir.join("config/settings"), "keep").unwrap();
+        fs::create_dir(dir.join("logs")).unwrap();
+        uninstall(&home, "my-tool-v2", purge).unwrap();
+        if purge {
+            assert!(!dir.exists());
+        } else {
+            assert_eq!(fs::read(dir.join("config/settings")).unwrap(), b"keep");
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+            assert!(scan(&home).apps.is_empty());
+        }
+    }
+}
+
+#[test]
+fn 指定入口命令被拆成程序和参数() {
+    // 场景：指定 Python 命令和自定义 ID 时，清单分别记录程序和参数
+    let (_tmp, home, src) = setup();
+    let options = RegisterOptions {
+        id: Some("custom".into()),
+        entry: Some("python admask.py".into()),
+        copy: false,
+    };
+    register(&home, &src, options).unwrap();
+    let m = &scan(&home).apps[0].manifest;
+    assert_eq!(m.id, "custom");
+    assert_eq!(m.run.program, "python");
+    assert_eq!(m.run.args, ["admask.py"]);
+}
+
+#[test]
+fn 越界的id和不匹配的清单不能用于删除() {
+    // 场景：ID 包含父目录或清单不属于该软件时，拒绝登记或删除
+    let (_tmp, home, src) = setup();
+    let options = RegisterOptions {
+        id: Some("../demo".into()),
+        ..Default::default()
+    };
+    assert!(register(&home, &src, options).is_err());
+    manifest(&home, "wrong", VALID);
+    manifest(&home, "../demo", VALID);
+    assert!(uninstall(&home, "../demo", true).is_err());
+    assert!(uninstall(&home, "wrong", true).is_err());
+    assert!(home.apps_dir().join("../demo/aineo.toml").is_file());
+    assert!(home.apps_dir().join("wrong/aineo.toml").is_file());
+}
+
+#[test]
+fn 拷贝不能把目标递归复制进自身() {
+    // 场景：根目录在来源内时，拷贝登记被拒绝且不留下本体
+    let (_tmp, _, src) = setup();
+    let home = Home::new(src.join("root"));
+    assert!(register(&home, &src, copy_options()).is_err());
+    assert!(!home.apps_dir().join("my-tool-v2").exists());
+}

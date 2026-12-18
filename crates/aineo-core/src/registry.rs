@@ -1,0 +1,370 @@
+use crate::{
+    home::Home,
+    id::{is_valid_id, slugify},
+    manifest::{Manifest, Run, Source},
+};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub struct App {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+}
+
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub apps: Vec<App>,
+    pub errors: Vec<ScanError>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ScanError {
+    pub folder: String,
+    pub reason: String,
+}
+
+#[derive(Default, Debug)]
+pub struct RegisterOptions {
+    pub id: Option<String>,
+    pub entry: Option<String>,
+    pub copy: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("无法操作「{path}」：{source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("「{path}」：{reason}")]
+    Invalid { path: PathBuf, reason: String },
+    #[error("没有这个软件：{0}")]
+    Missing(String),
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+    |source| Error::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+fn invalid(path: &Path, reason: impl Into<String>) -> Error {
+    Error::Invalid {
+        path: path.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+fn optional<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_error(path)(e)),
+    }
+}
+
+// 从已规范化的父目录逐层检查，禁止经符号链接、目录联接或别名跳转。
+fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
+    let Some(meta) = optional(path, path.symlink_metadata())? else {
+        return Ok(None);
+    };
+    if meta.is_symlink() || path.canonicalize().map_err(io_error(path))? != path {
+        return Err(invalid(path, "路径越界或存在链接"));
+    }
+    Ok(Some(meta))
+}
+
+fn apps_dir(home: &Home) -> Result<Option<PathBuf>> {
+    let Some(root) = optional(&home.root, home.root.canonicalize())? else {
+        return Ok(None);
+    };
+    let apps = root.join("apps");
+    Ok(checked_child(&apps)?.map(|_| apps))
+}
+
+fn read_app(dir: &Path) -> Result<Option<App>> {
+    let Some(meta) = checked_child(dir)? else {
+        return Ok(None);
+    };
+    if !meta.is_dir() {
+        return Ok(None);
+    }
+    let path = dir.join("aineo.toml");
+    let Some(meta) = checked_child(&path)? else {
+        return Ok(None);
+    };
+    if !meta.is_file() {
+        return Err(invalid(&path, "清单必须是普通文件"));
+    }
+    let text = fs::read_to_string(&path).map_err(io_error(&path))?;
+    let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+    let manifest = Manifest::parse(&text, &folder).map_err(|reason| invalid(&path, reason))?;
+    Ok(Some(App {
+        dir: dir.to_owned(),
+        manifest,
+    }))
+}
+
+pub fn info(home: &Home, id: &str) -> Result<App> {
+    if !is_valid_id(id) {
+        return Err(invalid(&home.apps_dir(), format!("软件 ID「{id}」不合法")));
+    }
+    let missing = || Error::Missing(id.to_owned());
+    let apps = apps_dir(home)?.ok_or_else(missing)?;
+    read_app(&apps.join(id))?.ok_or_else(missing)
+}
+
+impl Scan {
+    fn error(&mut self, folder: String, error: Error) {
+        self.errors.push(ScanError {
+            folder,
+            reason: error.to_string(),
+        });
+    }
+}
+
+pub fn scan(home: &Home) -> Scan {
+    let mut result = Scan::default();
+    if let Err(error) = scan_into(home, &mut result) {
+        result.error("apps".into(), error);
+    }
+    result
+        .apps
+        .sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+    result.errors.sort_by(|a, b| a.folder.cmp(&b.folder));
+    result
+}
+
+fn scan_into(home: &Home, result: &mut Scan) -> Result<()> {
+    let Some(apps) = apps_dir(home)? else {
+        return Ok(());
+    };
+    for entry in fs::read_dir(&apps).map_err(io_error(&apps))? {
+        match entry {
+            Ok(entry) => match read_app(&entry.path()) {
+                Ok(Some(app)) => result.apps.push(app),
+                Ok(None) => {}
+                Err(e) => result.error(entry.file_name().to_string_lossy().into_owned(), e),
+            },
+            Err(e) => result.error("apps".into(), io_error(&apps)(e)),
+        }
+    }
+    Ok(())
+}
+
+fn detect_program(src: &Path) -> Result<String> {
+    let mut program = None;
+    for entry in fs::read_dir(src).map_err(io_error(src))? {
+        let entry = entry.map_err(io_error(src))?;
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && entry.file_type().map_err(io_error(&path))?.is_file()
+        {
+            if program.is_some() {
+                return Err(invalid(src, "顶层有多个 exe，请用 --entry 指定入口"));
+            }
+            program =
+                Some(entry.file_name().into_string().map_err(|_| {
+                    invalid(&path, "程序名不是有效的 Unicode，请用 --entry 指定入口")
+                })?);
+        }
+    }
+    program.ok_or_else(|| invalid(src, "顶层没有 exe，请用 --entry 指定入口"))
+}
+
+fn resolve_entry(src: &Path, entry: Option<&str>) -> Result<(String, Vec<String>)> {
+    let Some(command) = entry else {
+        return Ok((detect_program(src)?, Vec::new()));
+    };
+    let mut words = shell_words::split(command)
+        .map_err(|e| invalid(src, format!("无法解析 --entry，请检查引号：{e}")))?
+        .into_iter();
+    let program = words
+        .next()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| invalid(src, "--entry 必须包含程序名"))?;
+    Ok((program, words.collect()))
+}
+
+fn prepare_apps(home: &Home, src: &Path) -> Result<PathBuf> {
+    // 建目录前检查最近的已存在祖先，避免写入原文件夹或递归复制。
+    let root = std::path::absolute(&home.root).map_err(io_error(&home.root))?;
+    for ancestor in root.ancestors() {
+        if let Some(existing) = optional(ancestor, ancestor.canonicalize())? {
+            if existing.starts_with(src) {
+                return Err(invalid(
+                    &root,
+                    format!("根目录不能位于原文件夹「{}」内", src.display()),
+                ));
+            }
+            break;
+        }
+    }
+    fs::create_dir_all(&root).map_err(io_error(&root))?;
+    let apps = root.canonicalize().map_err(io_error(&root))?.join("apps");
+    if apps.starts_with(src) {
+        return Err(invalid(src, "不能在原文件夹内登记软件"));
+    }
+    if checked_child(&apps)?.is_none() {
+        fs::create_dir(&apps).map_err(io_error(&apps))?;
+    }
+    Ok(apps)
+}
+
+fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
+    fs::create_dir(dest).map_err(io_error(dest))?;
+    for entry in fs::read_dir(src).map_err(io_error(src))? {
+        let entry = entry.map_err(io_error(src))?;
+        let path = entry.path();
+        let target = dest.join(entry.file_name());
+        let meta = checked_child(&path)?.ok_or_else(|| invalid(&path, "拷贝时来源已消失"))?;
+        if meta.is_dir() {
+            copy_tree(&path, &target)?;
+        } else if meta.is_file() {
+            fs::copy(&path, &target)
+                .map_err(|e| invalid(&target, format!("从「{}」拷贝失败：{e}", path.display())))?;
+        } else {
+            return Err(invalid(&path, "无法拷贝特殊文件"));
+        }
+    }
+    Ok(())
+}
+
+fn write_app(dir: &Path, src: &Path, copy: bool, text: &str) -> Result<()> {
+    if copy {
+        copy_tree(src, &dir.join("app"))?;
+    }
+    let file = dir.join("aineo.toml");
+    fs::File::create_new(&file)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(io_error(&file))
+}
+
+pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<App> {
+    let src = path.canonicalize().map_err(io_error(path))?;
+    if !src.metadata().map_err(io_error(&src))?.is_dir() {
+        return Err(invalid(path, "请指定软件所在的文件夹"));
+    }
+    let name = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid(path, "无法读取软件文件夹名"))?;
+    let id = options.id.unwrap_or_else(|| slugify(name));
+    if !is_valid_id(&id) {
+        return Err(invalid(
+            path,
+            format!("软件 ID「{id}」不合法，请用 --id 指定 1–64 位小写字母、数字或连字符"),
+        ));
+    }
+    const OCCUPIED: &str = "软件 ID 已存在，请用 --id 指定其他 ID";
+    if let Some(apps) = apps_dir(home)? {
+        let dir = apps.join(&id);
+        if optional(&dir, dir.symlink_metadata())?.is_some() {
+            return Err(invalid(&dir, OCCUPIED));
+        }
+    }
+    let (program, args) = resolve_entry(&src, options.entry.as_deref())?;
+    let apps = prepare_apps(home, &src)?;
+    let dir = apps.join(&id);
+    let manifest = Manifest {
+        id,
+        name: name.to_owned(),
+        version: String::new(),
+        description: String::new(),
+        run: Run {
+            program,
+            args,
+            cwd: if options.copy {
+                PathBuf::from("app")
+            } else {
+                src.clone()
+            },
+        },
+        source: if options.copy {
+            Source::Copy
+        } else {
+            Source::Local { path: src.clone() }
+        },
+    };
+    let file = dir.join("aineo.toml");
+    let text = toml::to_string_pretty(&manifest)
+        .map_err(|e| invalid(&file, format!("无法生成清单：{e}")))?;
+    fs::create_dir(&dir).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => invalid(&dir, OCCUPIED),
+        _ => io_error(&dir)(e),
+    })?;
+    if let Err(error) = write_app(&dir, &src, options.copy, &text) {
+        // 只回收本次独占创建的软件文件夹。
+        if let Err(cleanup) = remove_tree(&dir) {
+            return Err(invalid(&dir, format!("{error}；清理未完成：{cleanup}")));
+        }
+        return Err(error);
+    }
+    Ok(App { dir, manifest })
+}
+
+fn remove_tree(dir: &Path) -> Result<()> {
+    if checked_child(dir)?.is_some() {
+        fs::remove_dir_all(dir).map_err(io_error(dir))?;
+    }
+    Ok(())
+}
+
+// 先完整检查待删内容，避免发现越界链接时清单已经被删。
+fn check_tree(path: &Path) -> Result<bool> {
+    let meta = checked_child(path)?.ok_or_else(|| invalid(path, "卸载时路径已消失"))?;
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).map_err(io_error(path))? {
+            check_tree(&entry.map_err(io_error(path))?.path())?;
+        }
+    }
+    Ok(meta.is_dir())
+}
+
+pub fn uninstall(home: &Home, id: &str, purge: bool) -> Result<()> {
+    let app = info(home, id)?;
+    let dir = &app.dir;
+    if purge || matches!(app.manifest.source, Source::Local { .. }) {
+        check_tree(dir)?;
+        return remove_tree(dir);
+    }
+    let mut targets = Vec::new();
+    let mut has_config = false;
+    for entry in fs::read_dir(dir).map_err(io_error(dir))? {
+        let entry = entry.map_err(io_error(dir))?;
+        let name = entry.file_name();
+        if name == "config" || (cfg!(windows) && name.eq_ignore_ascii_case("config")) {
+            has_config = true;
+            continue;
+        }
+        let path = entry.path();
+        let is_dir = check_tree(&path)?;
+        targets.push((path, is_dir));
+    }
+    if !has_config {
+        return remove_tree(dir);
+    }
+    // 清单最后删除，前面的操作若失败仍可重试卸载。
+    targets.sort_by_key(|(path, _)| path.ends_with("aineo.toml"));
+    for (path, is_dir) in targets {
+        if is_dir {
+            remove_tree(&path)?;
+        } else {
+            fs::remove_file(&path).map_err(io_error(&path))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
