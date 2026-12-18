@@ -3,6 +3,7 @@
 
 pub mod home;
 pub mod id;
+pub mod install;
 pub mod launch;
 pub mod manifest;
 pub mod registry;

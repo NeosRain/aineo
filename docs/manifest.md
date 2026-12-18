@@ -51,7 +51,57 @@ apps/admask/
 └─ logs/          日志（可选）
 ```
 
-普通卸载删除清单、本体和日志等，只保留 `config/`。若没有配置，软件文件夹一起删除。需要彻底删除时，在卸载时使用 `aineo uninstall admask --purge`。没有清单的文件夹不参与扫描和卸载，保留的文件夹仍占用原 ID。
+普通卸载删除清单、本体和日志等，只保留 `config/`。若没有配置，软件文件夹一起删除。需要彻底删除时，在卸载时使用 `aineo uninstall admask --purge`。没有清单的文件夹不参与扫描和卸载。保留的文件夹仍占用原 ID，只有 `install` 可以接续仅含 `config/` 的软件文件夹。
+
+## 从 GitHub Release 安装
+
+`aineo install owner/tool` 也接受 `github.com/owner/tool` 和 `https://github.com/owner/tool`。默认按仓库名生成 ID，可用 `--id` 指定。安装只准备本体和清单，不执行程序。
+
+```toml
+id = "tool"
+name = "tool"
+version = "v1.2.0"
+description = ""
+
+[run]
+program = "tool.exe"
+args = []
+cwd = "app"
+
+[source]
+kind = "github-release"
+repo = "owner/tool"
+tag = "v1.2.0"
+asset = "tool-win-x64.zip"
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+verified = true
+```
+
+仅安装 zip 或单个免安装 exe。候选不唯一时优先筛选文件名含 `windows`、`win`、`x64` 或 `x86_64` 的资产，仍无法确定时用 `--asset 文件名` 指定。安装程序不受支持。清单的 `version` 与 `source.tag` 一致，`sha256` 是下载资产的摘要。仅在缺少摘要且安装时明确指定 `--no-verify` 的情况下，记录 `sha256 = ""`、`verified = false`。已有摘要始终校验。
+
+## 从 Git 仓库安装
+
+最新 Release 接口返回 404 时，aineo 用系统 Git 浅克隆仓库到 `app/`。例如 `aineo install owner/demo --entry "python main.py"` 可生成如下清单。
+
+```toml
+id = "demo"
+name = "demo"
+version = "0123456"
+
+[run]
+program = "python"
+args = ["main.py"]
+cwd = "app"
+
+[source]
+kind = "git"
+url = "https://github.com/owner/demo"
+rev = "0123456789abcdef0123456789abcdef01234567"
+```
+
+`rev` 保存完整提交号，`version` 取前七位。两种安装来源都优先使用本体自带的 `app/aineo.toml` 中的名称、说明和 `[run]`，其中工作目录相对于本体。例如自带清单的 `cwd = "bin"` 在软件清单中指向 `app/bin`。没有自带清单时使用 `--entry`，未指定时取本体顶层唯一的 exe。
+
+`aineo update <id>` 按来源检查 Release 标签或通过 `git pull --ff-only` 拉取提交。更新 Release 时重新选择并校验资产，缺少摘要则停止。更新不覆盖 `config/`，卸载规则与拷贝登记相同。原地登记和拷贝登记不支持更新。
 
 ## 字段和校验
 
@@ -63,8 +113,8 @@ apps/admask/
 | `run.program` | 相对工作目录的程序名或 PATH 中的命令，不能是空字符串或纯空白。 |
 | `run.args` | 字符串数组，每个元素是一个参数，省略时为空数组。 |
 | `run.cwd` | 工作目录，使用绝对路径或相对于软件文件夹的路径。 |
-| `source.kind` | 支持 `local` 和 `copy`。原地登记还需要 `source.path`。 |
+| `source.kind` | 支持 `local`、`copy`、`github-release` 和 `git`。各来源字段见上例。 |
 
 指定 `--entry` 时按 shell-words 引号规则拆分程序和参数。例如 `npm run dev` 对应 `program = "npm"` 和 `args = ["run", "dev"]`。未指定时只查找顶层的 exe 文件，必须恰好有一个。登记不会启动程序。
 
-旧草案的单字段 `entry` 应拆为 `[run]` 下的三个字段。当前版本不支持旧草案中的远程来源。扫描遇到无效清单时会列出文件夹名和原因，其他软件仍正常显示。
+原有 `local` 和 `copy` 清单无需迁移。旧草案的单字段 `entry` 应拆为 `[run]` 下的三个字段。扫描时跳过安装暂存目录 `.staging-<id>`，遇到无效清单时仍列出文件夹名和原因，其他软件正常显示。

@@ -24,8 +24,21 @@ pub struct Run {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Source {
-    Local { path: PathBuf },
+    Local {
+        path: PathBuf,
+    },
     Copy,
+    GithubRelease {
+        repo: String,
+        tag: String,
+        asset: String,
+        sha256: String,
+        verified: bool,
+    },
+    Git {
+        url: String,
+        rev: String,
+    },
 }
 
 impl Source {
@@ -33,6 +46,8 @@ impl Source {
         match self {
             Self::Local { .. } => "local",
             Self::Copy => "copy",
+            Self::GithubRelease { .. } => "github-release",
+            Self::Git { .. } => "git",
         }
     }
 }
