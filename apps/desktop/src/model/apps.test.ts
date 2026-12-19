@@ -1,13 +1,31 @@
 import { expect, it } from "vitest";
 import {
-  filterApps, groupByTags, iconColor, loadViewMode, saveViewMode, sourceLabel,
+  filterApps, groupByTags, iconColor, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, statusLabel,
   type AppView,
 } from "./apps";
 
 const app: AppView = {
   id: "studio", name: "Whisper", version: "v1", description: "Audio 字幕",
-  tags: ["Voice"], source: "local", running: false,
+  tags: ["Voice"], source: "local", running: false, external: false,
 };
+
+it("图标按钮都有aria-label", () => {
+  // 场景：导航、视图切换、关闭、更多和启停按钮的名称与提示一致（issue #005）
+  for (const [key, name] of [
+    ["library", "我的软件"], ["discover", "发现"], ["agent", "Agent 动态"], ["settings", "设置"],
+    ["card", "卡片"], ["grid", "宫格"], ["list", "列表"], ["close", "关闭"], ["more", "更多"],
+    ["launch", "启动"], ["stop", "停止"],
+  ] as const) {
+    expect(iconButtonProps(key)).toEqual({ title: name, "aria-label": name });
+  }
+});
+
+it("运行状态区分外部启动", () => {
+  // 场景：只有外部启动的软件在运行状态旁标出来源（issue #004）
+  expect(statusLabel(app)).toBe("未运行");
+  expect(statusLabel({ ...app, running: true })).toBe("运行中");
+  expect(statusLabel({ ...app, running: true, external: true })).toBe("运行中（外部启动）");
+});
 
 it("按标签分组且未分类在最后", () => {
   // 场景：先读到没标签的软件，分组后未分类仍排在最后

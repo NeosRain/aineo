@@ -1,13 +1,14 @@
 use crate::{
     home::Home,
     manifest::Run,
-    registry::{self, Error, checked_child, invalid, io_error},
+    registry::{self, App, Error, checked_child, invalid, io_error},
+    toggle::{Host, SystemHost},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::SystemTime,
 };
@@ -30,8 +31,22 @@ pub enum Launched {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunState {
-    Running { pid: u32, started_at: u64 },
+    Running {
+        pid: u32,
+        started_at: u64,
+        external: bool,
+    },
     Stopped,
+}
+
+impl RunState {
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+
+    pub fn is_external(&self) -> bool {
+        matches!(self, Self::Running { external: true, .. })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +91,25 @@ fn rotate(logs: &Path) -> Result<File> {
     File::create_new(&latest).map_err(io_error(&latest))
 }
 
+// 原地登记的 cwd 是绝对路径，拷贝登记的 cwd 相对于软件文件夹。
+fn find_program(id: &str, cwd: &Path, run: &Run) -> Result<Option<PathBuf>> {
+    let local = cwd.join(&run.program);
+    if local
+        .try_exists()
+        .map_err(|e| invalid(&local, format!("软件「{id}」无法访问入口：{e}")))?
+    {
+        return Ok(Some(local));
+    }
+    match which::which_in(&run.program, std::env::var_os("PATH"), cwd) {
+        Ok(exe) => Ok(Some(exe)),
+        Err(which::Error::CannotFindBinaryPath) => Ok(None),
+        Err(e) => Err(invalid(
+            &local,
+            format!("软件「{id}」找不到入口程序「{}」：{e}", run.program),
+        )),
+    }
+}
+
 pub(crate) fn command(id: &str, dir: &Path, run: &Run) -> Result<Command> {
     let cwd = dir.join(&run.cwd);
     let meta = cwd
@@ -84,20 +118,12 @@ pub(crate) fn command(id: &str, dir: &Path, run: &Run) -> Result<Command> {
     if !meta.is_dir() {
         return Err(invalid(&cwd, format!("软件「{id}」的工作目录不是文件夹")));
     }
-    let local = cwd.join(&run.program);
-    let program = if local
-        .try_exists()
-        .map_err(|e| invalid(&local, format!("软件「{id}」无法访问入口：{e}")))?
-    {
-        local
-    } else {
-        which::which_in(&run.program, std::env::var_os("PATH"), &cwd).map_err(|e| {
-            invalid(
-                &local,
-                format!("软件「{id}」找不到入口程序「{}」：{e}", run.program),
-            )
-        })?
-    };
+    let program = find_program(id, &cwd, run)?.ok_or_else(|| {
+        invalid(
+            &cwd.join(&run.program),
+            format!("软件「{id}」找不到入口程序「{}」", run.program),
+        )
+    })?;
     let mut command = Command::new(&program);
     command.current_dir(&cwd).args(&run.args);
     Ok(command)
@@ -211,12 +237,13 @@ fn read_state(path: &Path) -> Result<RunState> {
         Ok(RunState::Running {
             pid: record.pid,
             started_at: record.started_at,
+            external: false,
         })
     })?
     .unwrap_or(RunState::Stopped))
 }
 
-/// 只跟踪后台进程。查询出错时输出诊断并返回 Stopped，批量查询可用 try_status 收集错误。
+/// 优先使用有效的后台记录。查询出错时输出诊断并返回 Stopped，批量查询可用 try_status 收集错误。
 pub fn status(home: &Home, id: &str) -> RunState {
     match try_status(home, id) {
         Ok(state) => state,
@@ -228,25 +255,86 @@ pub fn status(home: &Home, id: &str) -> RunState {
 }
 
 pub fn try_status(home: &Home, id: &str) -> Result<RunState> {
-    let logs = registry::info(home, id)?.dir.join("logs");
+    try_status_with_host(home, &SystemHost, id)
+}
+
+pub fn try_status_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<RunState> {
+    let app = registry::info(home, id)?;
+    let logs = app.dir.join("logs");
     let path = logs.join("run.json");
-    if checked_child(&logs)?.is_none() || !check_file(&path)? {
-        return Ok(RunState::Stopped);
+    if checked_child(&logs)?.is_some() && check_file(&path)? {
+        let _lock = lock(&logs)?;
+        let state = read_state(&path)?;
+        if state != RunState::Stopped {
+            return Ok(state);
+        }
     }
-    let _lock = lock(&logs)?;
-    read_state(&path)
+    Ok(match external_process(&app, host)? {
+        Some((_, pid, started_at)) => RunState::Running {
+            pid,
+            started_at,
+            external: true,
+        },
+        None => RunState::Stopped,
+    })
+}
+
+fn external_process(app: &App, host: &dyn Host) -> Result<Option<(PathBuf, u32, u64)>> {
+    let run = &app.manifest.run;
+    let cwd = app.dir.join(&run.cwd);
+    if !cwd.try_exists().map_err(io_error(&cwd))? {
+        return Ok(None);
+    }
+    let exe = match find_program(&app.manifest.id, &cwd, run)? {
+        Some(path) => registry::canonicalize(&path).map_err(io_error(&path))?,
+        None => cwd.join(&run.program),
+    };
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .ok_or_else(|| invalid(&exe, "找不到 Windows 系统目录"))?;
+        let root = registry::canonicalize(&root).map_err(io_error(Path::new(&root)))?;
+        if exe
+            .ancestors()
+            .any(|p| p.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+        {
+            return Ok(None);
+        }
+    }
+    let found = host.external_process(&exe).map_err(|e| {
+        invalid(
+            &exe,
+            format!("查询软件「{}」进程失败：{e}", app.manifest.id),
+        )
+    })?;
+    Ok(found.map(|(pid, started_at)| (exe, pid, started_at)))
 }
 
 pub fn stop(home: &Home, id: &str) -> Result<()> {
-    let logs = registry::info(home, id)?.dir.join("logs");
+    stop_with_host(home, &SystemHost, id)
+}
+
+pub fn stop_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<()> {
+    let app = registry::info(home, id)?;
+    let logs = app.dir.join("logs");
     let path = logs.join("run.json");
     let stopped = || invalid(&path, format!("软件「{id}」没有在运行"));
-    if checked_child(&logs)?.is_none() || !check_file(&path)? {
-        return Err(stopped());
-    }
-    let _lock = lock(&logs)?;
-    with_process(&path, |_, process| terminate(id, &path, process))?.ok_or_else(stopped)?;
-    fs::remove_file(&path).map_err(io_error(&path))
+    let _lock = if checked_child(&logs)?.is_some() {
+        let guard = lock(&logs)?;
+        if with_process(&path, |_, process| terminate(id, &path, process))?.is_some() {
+            return fs::remove_file(&path).map_err(io_error(&path));
+        }
+        Some(guard)
+    } else {
+        None
+    };
+    let (exe, pid, _) = external_process(&app, host)?.ok_or_else(stopped)?;
+    host.kill_tree(pid).map_err(|error| {
+        invalid(
+            &exe,
+            format!("需要管理员权限：停止软件「{id}」失败：{error}"),
+        )
+    })
 }
 
 fn terminate(id: &str, path: &Path, process: &Process) -> Result<()> {
@@ -274,4 +362,125 @@ fn terminate(id: &str, path: &Path, process: &Process) -> Result<()> {
         return Err(invalid(path, format!("停止软件「{id}」失败")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{fixtures::*, toggle::tests::Fake};
+
+    #[test]
+    fn 外部启动的进程算运行中() {
+        // 场景：原地和拷贝登记都按入口绝对路径匹配外部进程（issue #004）
+        for copy in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = Home::new(tmp.path().join("home"));
+            let src = tmp.path().join("demo");
+            fs::create_dir(&src).unwrap();
+            fs::write(src.join("demo.exe"), []).unwrap();
+            let app = registry::register(
+                &home,
+                &src,
+                registry::RegisterOptions {
+                    copy,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let cwd = if copy {
+                app.dir.join("app")
+            } else {
+                registry::canonicalize(src).unwrap()
+            };
+            let host = Fake::running_at(cwd.join("demo.exe"));
+            assert!(matches!(
+                try_status_with_host(&home, &host, "demo").unwrap(),
+                RunState::Running {
+                    pid: 42,
+                    external: true,
+                    ..
+                }
+            ));
+            assert!(!app.dir.join("logs").exists());
+        }
+    }
+
+    #[test]
+    fn aineo启动的进程不算外部() {
+        // 场景：无进程时未运行，有有效运行记录时优先识别为 aineo 启动（issue #004）
+        let (_tmp, home, dir) = app("");
+        assert_eq!(
+            try_status_with_host(&home, &Fake::new(false, false), "demo").unwrap(),
+            RunState::Stopped
+        );
+        let pid = Pid::from_u32(std::process::id());
+        let mut system = System::new().unwrap();
+        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        let started_at = system.process(pid).unwrap().start_time();
+        fs::create_dir(dir.join("logs")).unwrap();
+        fs::write(
+            dir.join("logs/run.json"),
+            serde_json::json!({
+                "pid":pid.as_u32(), "started_at":started_at, "program":"demo.exe"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            try_status_with_host(&home, &Fake::new(true, false), "demo").unwrap(),
+            RunState::Running {
+                external: false,
+                ..
+            }
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 系统通用程序不做外部匹配() {
+        // 场景：入口位于系统目录，不能显示运行中或停止系统进程（issue #004）
+        let (_tmp, home, dir) = app("");
+        let root = std::env::var("SystemRoot").unwrap().replace('\\', "/");
+        for program in [format!("{root}/explorer.exe"), "cmd.exe".into()] {
+            fs::write(dir.join("aineo.toml"), BASE.replace("demo.exe", &program)).unwrap();
+            let host = Fake::new(true, false);
+            assert_eq!(
+                try_status_with_host(&home, &host, "demo").unwrap(),
+                RunState::Stopped
+            );
+            assert!(
+                stop_with_host(&home, &host, "demo")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("没有在运行")
+            );
+        }
+    }
+
+    #[test]
+    fn 停止外部进程() {
+        // 场景：没有运行记录，停止外部进程后状态为未运行（issue #004）
+        let (_tmp, home, _) = app("");
+        let host = Fake::new(true, false);
+        stop_with_host(&home, &host, "demo").unwrap();
+        assert_eq!(
+            try_status_with_host(&home, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+    }
+
+    #[test]
+    fn 停止外部进程被拒提示需要管理员() {
+        // 场景：外部进程拒绝停止，提示管理员权限并保留错误原因（issue #004）
+        let (_tmp, home, _) = app("");
+        let error = stop_with_host(&home, &Fake::new(true, true), "demo")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("需要管理员权限：")
+                && error.contains("demo.exe")
+                && error.contains("拒绝访问"),
+            "{error}"
+        );
+    }
 }

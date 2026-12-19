@@ -10,7 +10,7 @@ import {
 } from "@fluentui/react-icons";
 import { AddDialog } from "./AddDialog";
 import { Detail, Icon, RunButton, Status, type Action } from "./Detail";
-import { filterApps, groupByTags, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
+import { filterApps, groupByTags, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 import "./style.css";
 
@@ -133,7 +133,7 @@ export function App() {
   return <div className={selected ? "shell split" : "shell"}>
     <nav>{(Object.keys(pages) as Page[]).map(key => {
       const Glyph = pages[key];
-      return <button key={key} title={t(key)} aria-current={page === key}
+      return <button key={key} {...iconButtonProps(key)} aria-current={page === key}
         onClick={() => { setPage(key); select(""); }}>
         <Glyph/><span>{t(key)}</span>
       </button>;
@@ -147,7 +147,7 @@ export function App() {
             aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/></label>
           <div className="modes">{(Object.keys(modes) as (keyof typeof modes)[]).map(key => {
             const Glyph = modes[key];
-            return <button key={key} title={t(key)} aria-pressed={mode === key}
+            return <button key={key} {...iconButtonProps(key)} aria-pressed={mode === key}
               onClick={() => { setMode(key); saveViewMode(key); }}><Glyph/></button>;
           })}</div>
           <button className="primary" onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
@@ -164,10 +164,10 @@ export function App() {
               <span className="summary">
                 <strong>{app.name}</strong>
                 {mode === "card" && <span className="description">{app.description}</span>}
-                {mode !== "grid" && <span className="badges">
+                {mode !== "grid" && <span className={app.external ? "badges external" : "badges"}>
                   <span className={app.source}>{sourceLabel(app.source)}</span>
                   {app.version && <span title={app.version}>{app.version}</span>}
-                  {(app.running || mode === "list") && <Status running={app.running}/>}
+                  {(app.running || mode === "list") && <Status app={app}/>}
                 </span>}
               </span>
             </button>

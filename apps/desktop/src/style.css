@@ -81,6 +81,8 @@ article[aria-current=true] { background: #e1eef9; }
 .description { min-height: 18px; }
 .description, .identity { color: #525966; font-size: 12px; }
 .badges { display: flex; gap: 4px; margin-top: 7px; font-size: 11px; }
+.badges.external { flex-wrap: wrap; }
+.badges.external > span { max-width: 100%; }
 .badges > span { background: #0000000d; padding: 0 6px; border-radius: 4px; }
 .badges > span:first-child, .badges .running { flex: none; }
 .badges .github-release, .shell .run { color: var(--blue); background: #e3eef9; }

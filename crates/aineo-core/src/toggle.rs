@@ -13,6 +13,13 @@ pub use system::SystemHost;
 pub trait Host {
     fn processes(&self, exe: &Path) -> Result<Vec<u32>>;
     fn kill(&self, pid: u32) -> Result<()>;
+    /// 只按完整路径匹配。返回 PID 和启动时间，无法提供时间时为 0。
+    fn external_process(&self, exe: &Path) -> Result<Option<(u32, u64)>> {
+        Ok(self.processes(exe)?.into_iter().next().map(|pid| (pid, 0)))
+    }
+    fn kill_tree(&self, pid: u32) -> Result<()> {
+        self.kill(pid)
+    }
     fn enabled(&self, source: &Autostart) -> Result<bool>;
     fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()>;
     fn task(&self, name: &str, run: bool) -> Result<()>;
@@ -195,6 +202,7 @@ controls=["process"]
         )
     }
     pub struct Fake {
+        exe: Option<PathBuf>,
         running: Cell<bool>,
         enabled: Cell<bool>,
         denied: bool,
@@ -202,15 +210,27 @@ controls=["process"]
     impl Fake {
         pub fn new(on: bool, denied: bool) -> Self {
             Self {
+                exe: None,
                 running: Cell::new(on),
                 enabled: Cell::new(on),
                 denied,
             }
         }
+        pub fn running_at(exe: PathBuf) -> Self {
+            Self {
+                exe: Some(exe),
+                ..Self::new(true, false)
+            }
+        }
     }
     impl Host for Fake {
-        fn processes(&self, _: &Path) -> Result<Vec<u32>> {
-            Ok(if self.running.get() { vec![42] } else { vec![] })
+        fn processes(&self, exe: &Path) -> Result<Vec<u32>> {
+            let matches = self.exe.as_deref().is_none_or(|target| target == exe);
+            Ok(if self.running.get() && matches {
+                vec![42]
+            } else {
+                vec![]
+            })
         }
         fn kill(&self, _: u32) -> Result<()> {
             if self.denied {

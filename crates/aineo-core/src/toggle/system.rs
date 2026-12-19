@@ -1,7 +1,7 @@
 use super::{Autostart, Home, Host, Path, Result, invalid};
 use crate::{launch, registry::io_error};
 use std::process::Command;
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 pub struct SystemHost;
 const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -73,32 +73,58 @@ pub(super) fn command_line(exe: &Path, args: &[String]) -> String {
     cmd
 }
 
+// 进程开关沿用读不到路径时按名称匹配的行为。外部状态和停止只接受完整路径。
+fn matching_processes(exe: &Path, allow_name: bool) -> Result<Vec<(u32, u64)>> {
+    let mut system = System::new().map_err(|e| invalid(exe, format!("无法查询进程：{e}")))?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    let normalize = |path: &Path| {
+        dunce::simplified(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase()
+    };
+    let target = normalize(exe);
+    let name = exe
+        .file_name()
+        .ok_or_else(|| invalid(exe, "缺少进程名"))?
+        .to_string_lossy()
+        .to_lowercase();
+    Ok(system
+        .processes()
+        .values()
+        .filter(|p| match p.exe() {
+            Some(path) if !path.as_os_str().is_empty() => normalize(path) == target,
+            _ => allow_name && p.name().to_string_lossy().to_lowercase() == name,
+        })
+        .map(|p| (p.pid().as_u32(), p.start_time()))
+        .collect())
+}
+
 impl Host for SystemHost {
     fn processes(&self, exe: &Path) -> Result<Vec<u32>> {
-        let mut system = System::new().map_err(|e| invalid(exe, format!("无法查询进程：{e}")))?;
-        system.refresh_processes(ProcessesToUpdate::All, true);
-        let normalize = |path: &Path| {
-            dunce::simplified(path)
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_lowercase()
-        };
-        let target = normalize(exe);
-        let name = exe
-            .file_name()
-            .ok_or_else(|| invalid(exe, "缺少进程名"))?
-            .to_string_lossy()
-            .to_lowercase();
-        Ok(system
-            .processes()
-            .values()
-            .filter(|p| match p.exe() {
-                Some(path) if !path.as_os_str().is_empty() => normalize(path) == target,
-                _ => p.name().to_string_lossy().to_lowercase() == name,
-            })
-            .map(|p| p.pid().as_u32())
+        Ok(matching_processes(exe, true)?
+            .into_iter()
+            .map(|(pid, _)| pid)
             .collect())
     }
+
+    fn external_process(&self, exe: &Path) -> Result<Option<(u32, u64)>> {
+        // 多进程软件优先选最早启动的进程，停止时连同它的子进程一起结束。
+        Ok(matching_processes(exe, false)?
+            .into_iter()
+            .min_by_key(|&(pid, time)| (time, pid)))
+    }
+
+    #[cfg(windows)]
+    fn kill_tree(&self, pid: u32) -> Result<()> {
+        execute(utility("taskkill.exe")?.args(["/T", "/F", "/PID", &pid.to_string()]))?;
+        Ok(())
+    }
+
     fn kill(&self, pid: u32) -> Result<()> {
         execute(utility("taskkill.exe")?.args(["/F", "/PID", &pid.to_string()]))?;
         Ok(())

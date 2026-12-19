@@ -338,19 +338,20 @@ impl Server {
             let mut apps = Vec::new();
             for app in scan.apps {
                 let m = app.manifest;
-                let running = match launch::try_status(home, &m.id) {
-                    Ok(state) => matches!(state, RunState::Running { .. }),
+                let state = match launch::try_status(home, &m.id) {
+                    Ok(state) => state,
                     Err(error) => {
                         scan.errors.push(registry::ScanError {
                             folder: m.id.clone(),
                             reason: error.to_string(),
                         });
-                        false
+                        RunState::Stopped
                     }
                 };
                 apps.push(json!({
                     "id": m.id, "name": m.name, "version": m.version, "description": m.description,
-                    "tags": m.tags, "source": m.source.kind(), "cwd": m.run.cwd, "running": running
+                    "tags": m.tags, "source": m.source.kind(), "cwd": m.run.cwd,
+                    "running": state.is_running(), "external": state.is_external()
                 }));
             }
             Ok(json!({"apps":apps,"errors":scan.errors}))
@@ -365,10 +366,9 @@ impl Server {
     async fn get_app(&self, Parameters(args): Parameters<AppId>) -> Result<String, String> {
         self.read(move |home| {
             let mut info = json!(registry::info(home, &args.id)?.manifest);
-            info["running"] = json!(matches!(
-                launch::try_status(home, &args.id)?,
-                RunState::Running { .. }
-            ));
+            let state = launch::try_status(home, &args.id)?;
+            info["running"] = json!(state.is_running());
+            info["external"] = json!(state.is_external());
             info["logs"] = json!(logs::tail(home, &args.id, 20)?);
             Ok(info)
         })

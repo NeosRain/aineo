@@ -6,7 +6,7 @@ import {
   Code16Regular, Dismiss20Regular, Folder16Regular, MoreHorizontal20Regular,
   Play16Regular, Stop16Regular,
 } from "@fluentui/react-icons";
-import { iconColor, sourceLabel, type AppView } from "./model/apps";
+import { iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
@@ -24,15 +24,15 @@ export function Icon({ app }: { app: AppView }) {
   </span>;
 }
 
-export function Status({ running }: { running: boolean }) {
-  return <span className={running ? "running" : ""}>{t(running ? "running" : "stopped")}</span>;
+export function Status({ app }: { app: AppView }) {
+  return <span className={app.running ? "running" : ""}>{statusLabel(app)}</span>;
 }
 
 export function RunButton({ app, act, busy, full }: {
   app: AppView; act: Action; busy: boolean; full?: boolean;
 }) {
   const action = app.running ? "stop" : "launch";
-  return <button className={full ? "primary" : "run"} title={t(action)} disabled={busy}
+  return <button className={full ? "primary" : "run"} {...iconButtonProps(action)} disabled={busy}
     onClick={() => act(app, action)}>
     {app.running ? <Stop16Regular/> : <Play16Regular/>}{full && t(action)}
   </button>;
@@ -82,12 +82,12 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
   const copy = app?.source === "copy";
   const location = app && "Folder" in app.source_location ? app.source_location.Folder : app?.dir;
   return <aside>
-    <button className="close" title={t("close")} onClick={close}><Dismiss20Regular/></button>
+    <button className="close" {...iconButtonProps("close")} onClick={close}><Dismiss20Regular/></button>
     {error && <p role="alert">{error}</p>}
     {!app ? !error && t("loading") : <>
       <div className="identity">
         <Icon app={app}/><div><h2>{app.name}</h2>
-          {app.description && app.description + " · "}<Status running={app.running}/>
+          {app.description && app.description + " · "}<Status app={app}/>
         </div>
       </div>
       <div className="actions">
@@ -96,7 +96,7 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
         <button onClick={() => open(true)}><Code16Regular/>{t("code")}</button>
         <Menu>
           <MenuTrigger disableButtonEnhancement>
-            <button title={t("more")} disabled={busy}><MoreHorizontal20Regular/></button>
+            <button {...iconButtonProps("more")} disabled={busy}><MoreHorizontal20Regular/></button>
           </MenuTrigger>
           <MenuPopover><MenuList>
             <MenuItem disabled={local || copy} onClick={() => act(app, "update")}>{t("update")}</MenuItem>

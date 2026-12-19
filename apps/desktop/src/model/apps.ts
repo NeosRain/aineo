@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 
 export interface AppView {
   id: string;
@@ -8,6 +8,17 @@ export interface AppView {
   source: "local" | "copy" | "github-release" | "git";
   tags: string[];
   running: boolean;
+  external: boolean;
+}
+
+export function iconButtonProps(key: MessageKey) {
+  const name = t(key);
+  return { title: name, "aria-label": name };
+}
+
+export function statusLabel(app: AppView) {
+  if (!app.running) return t("stopped");
+  return t("running") + (app.external ? t("external") : "");
 }
 
 export function groupByTags(apps: AppView[]) {
