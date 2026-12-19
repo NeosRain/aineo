@@ -7,5 +7,5 @@
 | CLI | list / info / register / uninstall / run / stop / install / update / mcp / version | 支持 --json |
 | MCP | `aineo mcp`（stdio），10 个工具，写操作记入 `activity.jsonl` | M2 完成 |
 | 桌面界面 | 我的软件（卡片/宫格/列表、按标签分组）、详情面板、添加软件、设置 | M3 v1；发现页为占位 |
-| 待修 | #002 清单路径带 `\\?\` 前缀；#003 资产不按本机架构挑 | |
+| 待修 | 无（#001–#003 已修） | |
 | 远端仓库 | 未建 | 建好后 `git remote add origin …`，land 会自动推送 |
