@@ -2,10 +2,10 @@
 
 use aineo_core::install::{self, InstallOptions, UpdateOutcome};
 use aineo_core::{
-    activity,
+    action, activity, backup, guide,
     home::Home,
     launch::{self, Launched, Mode, RunState},
-    logs, registry,
+    logs, registry, scaffold, settings, toggle,
 };
 use rmcp::{
     Peer, RoleServer, ServerHandler, ServiceExt,
@@ -45,7 +45,7 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("aineo", aineo_core::version()))
-            .with_instructions("管理 aineo 根目录下的软件，支持查询、登记、安装、更新、卸载、启动、停止和查看日志与动态。")
+            .with_instructions("管理 aineo 根目录下的软件，支持查询、登记、安装、更新、卸载、启动、停止和查看日志与动态。用 get_settings 查找设置项、开关和操作，用 get_integration_guide 了解接入方法。")
     }
 }
 
@@ -100,7 +100,64 @@ struct Recent {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SetSetting {
+    id: String,
+    setting: String,
+    value: Value,
+}
+#[derive(Deserialize, JsonSchema)]
+struct ConfigId {
+    id: String,
+    config: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct WriteConfig {
+    id: String,
+    config: String,
+    text: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct RestoreBackup {
+    id: String,
+    config: String,
+    backup: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct SetToggle {
+    id: String,
+    toggle: String,
+    on: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+struct RunAction {
+    id: String,
+    action: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct CreateApp {
+    name: String,
+}
 impl Server {
+    fn actor(peer: &Peer<RoleServer>) -> String {
+        peer.peer_info()
+            .filter(|info| !info.client_info.name.trim().is_empty())
+            .map_or_else(
+                || "mcp".into(),
+                |info| format!("mcp:{}", info.client_info.name),
+            )
+    }
+
+    // 新接口由 core 记录动态，避免重复记录或泄漏配置值。
+    async fn change(
+        &self,
+        peer: Peer<RoleServer>,
+        operation: impl FnOnce(&Home) -> Result<Value, registry::Error> + Send + 'static,
+    ) -> Result<String, String> {
+        let actor = Self::actor(&peer);
+        self.read(move |home| activity::with_actor(actor, || operation(home)))
+            .await
+    }
     async fn read(
         &self,
         operation: impl FnOnce(&Home) -> Result<Value, registry::Error> + Send + 'static,
@@ -124,13 +181,7 @@ impl Server {
         operation: impl FnOnce(&Home) -> Result<Value, registry::Error> + Send + 'static,
     ) -> Result<String, String> {
         let home = self.home.clone();
-        let actor = peer
-            .peer_info()
-            .filter(|info| !info.client_info.name.trim().is_empty())
-            .map_or_else(
-                || "mcp".into(),
-                |info| format!("mcp:{}", info.client_info.name),
-            );
+        let actor = Self::actor(&peer);
         tokio::task::spawn_blocking(move || {
             let result = operation(&home);
             let time = SystemTime::now()
@@ -165,6 +216,118 @@ impl Server {
 
 #[tool_router]
 impl Server {
+    #[tool(
+        description = "查看软件设置项、配置文件、开关状态与操作。要关掉某个功能，先找开关 ID，再用 set_toggle",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_settings(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
+        self.read(move |home| Ok(json!(settings::describe(home, &a.id)?)))
+            .await
+    }
+    #[tool(
+        description = "按 get_settings 的类型和选项传入 JSON 值，自动备份。needs_restart 为真时提示用户重启"
+    )]
+    async fn set_setting(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<SetSetting>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(settings::set(home, &a.id, &a.setting, a.value)?))
+        })
+        .await
+    }
+    #[tool(
+        description = "按配置文件 ID 读取原文，可能含敏感信息，请仅在需要时读取",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_config(&self, Parameters(a): Parameters<ConfigId>) -> Result<String, String> {
+        self.read(move |home| Ok(json!(settings::read_raw(home, &a.id, &a.config)?)))
+            .await
+    }
+    #[tool(description = "传入完整配置原文，校验后备份并替换。只改一项时优先用 set_setting")]
+    async fn write_config(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<WriteConfig>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(settings::write_raw(home, &a.id, &a.config, &a.text)?))
+        })
+        .await
+    }
+    #[tool(
+        description = "列出指定配置文件的备份，按时间倒序，name 可用于还原",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_backups(&self, Parameters(a): Parameters<ConfigId>) -> Result<String, String> {
+        self.read(move |home| Ok(json!(backup::list(home, &a.id, &a.config)?)))
+            .await
+    }
+    #[tool(description = "用 list_backups 返回的备份名还原指定配置文件，先备份当前内容")]
+    async fn restore_backup(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<RestoreBackup>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(backup::restore(home, &a.id, &a.config, &a.backup)?))
+        })
+        .await
+    }
+    #[tool(
+        description = "按 get_settings 查到的开关 ID 和布尔值 on 打开或关闭功能，可能启停进程或改变开机自启"
+    )]
+    async fn set_toggle(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<SetToggle>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(toggle::set(
+                home,
+                &toggle::SystemHost,
+                &a.id,
+                &a.toggle,
+                a.on
+            )?))
+        })
+        .await
+    }
+    #[tool(
+        description = "按 get_settings 列出的操作 ID 执行一次程序，检查退出码、输出和超时标记 timed_out"
+    )]
+    async fn run_action(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<RunAction>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(action::run(home, &a.id, &a.action)?))
+        })
+        .await
+    }
+    #[tool(
+        description = "按名字创建软件文件夹、清单模板与 AINEO.md，在 app 子目录开发，已有 ID 不覆盖"
+    )]
+    async fn create_app(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<CreateApp>,
+    ) -> Result<String, String> {
+        self.write(peer, "create_app", None, move |home| {
+            let app = scaffold::new_app(home, &a.name)?;
+            Ok(json!({"id":app.manifest.id,"dir":app.dir}))
+        })
+        .await
+    }
+    #[tool(
+        description = "获取 aineo 接入规范、字段表和完整清单示例，开发或适配软件前先阅读",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_integration_guide(&self) -> Result<String, String> {
+        Ok(json!(guide::GUIDE).to_string())
+    }
     #[tool(
         description = "列出已登记的软件、运行状态和扫描错误",
         annotations(read_only_hint = true)

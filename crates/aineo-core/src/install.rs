@@ -213,6 +213,10 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             }
         };
         let manifest = Manifest {
+            config: vec![],
+            setting: vec![],
+            toggle: vec![],
+            action: vec![],
             id: id.clone(),
             name: entry.name.unwrap_or_else(|| name.to_owned()),
             version,

@@ -68,6 +68,72 @@ pub fn recent(home: &Home, limit: usize) -> Result<Vec<Record>> {
     Ok(records.into_values().rev().collect())
 }
 
+thread_local! {
+    static ACTOR: std::cell::RefCell<String> = std::cell::RefCell::new("aineo".to_owned());
+}
+
+/// 在当前阻塞任务内标注调用方，离开作用域后恢复，避免复用线程时串号。
+pub fn with_actor<T>(actor: String, operation: impl FnOnce() -> T) -> T {
+    struct Restore(String);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTOR.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(ACTOR.replace(actor));
+    operation()
+}
+
+/// 只记录操作对象，不把配置内容、参数或输出写入动态。
+pub(crate) fn tracked<T>(
+    home: &Home,
+    id: &str,
+    action: &str,
+    target: &str,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    tracked_outcome(home, id, action, target, operation, |_| true)
+}
+
+pub(crate) fn tracked_outcome<T>(
+    home: &Home,
+    id: &str,
+    action: &str,
+    target: &str,
+    operation: impl FnOnce() -> Result<T>,
+    succeeded: impl FnOnce(&T) -> bool,
+) -> Result<T> {
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| invalid(&home.root, format!("获取动态时间失败：{e}")))?
+        .as_secs();
+    let result = operation();
+    let record = Record {
+        time,
+        actor: ACTOR.with_borrow(Clone::clone),
+        action: action.into(),
+        app: Some(id.to_owned()),
+        ok: result.as_ref().is_ok_and(succeeded),
+        detail: target.to_owned(),
+    };
+    if let Err(e) = append(home, &record) {
+        let status = match result {
+            Ok(_) => "操作已完成".to_string(),
+            Err(error) => error.to_string(),
+        };
+        return Err(invalid(
+            &home.root,
+            format!("软件「{id}」{status}；记录动态失败：{e}"),
+        ));
+    }
+    result.map_err(|e| {
+        invalid(
+            &home.apps_dir().join(id),
+            format!("软件「{id}」{action} 失败：{e}"),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

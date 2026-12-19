@@ -76,7 +76,7 @@ fn rotate(logs: &Path) -> Result<File> {
     File::create_new(&latest).map_err(io_error(&latest))
 }
 
-fn command(id: &str, dir: &Path, run: &Run) -> Result<Command> {
+pub(crate) fn command(id: &str, dir: &Path, run: &Run) -> Result<Command> {
     let cwd = dir.join(&run.cwd);
     let meta = cwd
         .metadata()

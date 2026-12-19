@@ -14,6 +14,14 @@ pub struct Manifest {
     pub tags: Vec<String>,
     pub run: Run,
     pub source: Source,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config: Vec<ConfigFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setting: Vec<Setting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toggle: Vec<Toggle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub action: Vec<Action>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,7 +65,7 @@ impl Source {
 
 impl Manifest {
     pub(crate) fn parse(text: &str, folder: &str) -> Result<Self, String> {
-        let manifest: Self =
+        let mut manifest: Self =
             toml::from_str(text).map_err(|e| format!("清单格式错误：{}", e.message()))?;
         if !crate::id::is_valid_id(&manifest.id) || manifest.id != folder {
             return Err(format!(
@@ -68,6 +76,208 @@ impl Manifest {
         if manifest.run.program.trim().is_empty() {
             return Err("入口 run.program 不能为空".into());
         }
+        manifest.validate()?;
         Ok(manifest)
+    }
+}
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Apply {
+    Hot,
+    Restart,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConfigFile {
+    pub id: String,
+    pub path: String,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default = "restart")]
+    pub apply: Apply,
+}
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Bool,
+    Text,
+    Number,
+    Select,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Choice {
+    pub value: serde_json::Value,
+    pub label: String,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Setting {
+    pub id: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub config: String,
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Choice>,
+    pub apply: Option<Apply>,
+    pub true_value: Option<String>,
+    pub false_value: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Control {
+    Setting,
+    Process,
+    Autostart,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "snake_case")]
+pub enum Autostart {
+    Schtask(String),
+    RunKey(String),
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Toggle {
+    pub id: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub controls: Vec<Control>,
+    pub setting: Option<String>,
+    pub process: Option<String>,
+    pub autostart: Option<Autostart>,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Action {
+    pub id: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub program: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "timeout")]
+    pub timeout_secs: u64,
+}
+fn timeout() -> u64 {
+    60
+}
+fn restart() -> Apply {
+    Apply::Restart
+}
+impl Setting {
+    pub fn bool_text(&self, on: bool) -> &str {
+        if on {
+            self.true_value.as_deref().unwrap_or("true")
+        } else {
+            self.false_value.as_deref().unwrap_or("false")
+        }
+    }
+}
+
+impl Manifest {
+    fn validate(&mut self) -> Result<(), String> {
+        use std::collections::HashSet;
+        let mut ids = HashSet::new();
+        for id in self
+            .config
+            .iter()
+            .map(|x| &x.id)
+            .chain(self.setting.iter().map(|x| &x.id))
+            .chain(self.toggle.iter().map(|x| &x.id))
+            .chain(self.action.iter().map(|x| &x.id))
+        {
+            if !crate::id::is_valid_id(id) || !ids.insert(id) {
+                return Err(format!("设置声明的 ID「{id}」不合法或重复"));
+            }
+        }
+        for c in &mut self.config {
+            if c.format.is_empty() {
+                c.format = std::path::Path::new(&c.path)
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+            }
+            if c.path.trim().is_empty() || !matches!(c.format.as_str(), "ini" | "json" | "toml") {
+                return Err(format!("配置文件「{}」的路径或格式无效", c.id));
+            }
+        }
+        for s in &self.setting {
+            let c = self
+                .config
+                .iter()
+                .find(|c| c.id == s.config)
+                .ok_or_else(|| format!("设置项「{}」引用不存在的配置文件「{}」", s.id, s.config))?;
+            if s.key.split('.').any(str::is_empty) || (c.format == "ini" && !s.key.contains('.')) {
+                return Err(format!("设置项「{}」的键路径无效", s.id));
+            }
+            if s.kind == Kind::Select
+                && (s.options.is_empty()
+                    || s.options.iter().any(|o| {
+                        !(o.value.is_boolean() || o.value.is_number() || o.value.is_string())
+                    }))
+            {
+                return Err(format!("设置项「{}」需要有效选项", s.id));
+            }
+            if s.kind == Kind::Bool && s.bool_text(true) == s.bool_text(false) {
+                return Err(format!("设置项「{}」的布尔值不能相同", s.id));
+            }
+        }
+        for t in &self.toggle {
+            if t.controls.is_empty()
+                || t.controls.iter().collect::<HashSet<_>>().len() != t.controls.len()
+            {
+                return Err(format!("开关「{}」控制项为空或重复", t.id));
+            }
+            if (t.controls.contains(&Control::Setting) || t.setting.is_some())
+                && !self
+                    .setting
+                    .iter()
+                    .any(|s| Some(&s.id) == t.setting.as_ref() && s.kind == Kind::Bool)
+            {
+                return Err(format!("开关「{}」必须引用布尔设置项", t.id));
+            }
+            if (t.controls.contains(&Control::Autostart) && t.autostart.is_none())
+                || matches!(&t.autostart,Some(Autostart::Schtask(n)|Autostart::RunKey(n)) if n.trim().is_empty())
+                || t.process.as_ref().is_some_and(|p| p.trim().is_empty())
+            {
+                return Err(format!("开关「{}」的自启或进程声明无效", t.id));
+            }
+        }
+        for a in &self.action {
+            if a.timeout_secs == 0 || a.program.as_ref().is_some_and(|p| p.trim().is_empty()) {
+                return Err(format!("操作「{}」的超时或程序无效", a.id));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::*;
+    #[test]
+    fn 旧清单没有新段照常解析() {
+        // 场景：读取旧清单，设置、开关和操作都为空
+        let (_tmp, h, _) = app("");
+        let view = crate::settings::describe(&h, "demo").unwrap();
+        assert!(view.configs.is_empty() && view.toggles.is_empty() && view.actions.is_empty());
+    }
+    #[test]
+    fn 设置项引用不存在的配置文件时报错() {
+        // 场景：清单引用未声明的配置文件，给出中文错误
+        let text = format!("{BASE}{BOOL}").replace("config=\"data\"", "config=\"lost\"");
+        let err = Manifest::parse(&text, "demo").unwrap_err();
+        assert!(err.contains("配置文件") && err.contains("lost"));
+    }
+    #[test]
+    fn 拒绝重复标识和非布尔开关() {
+        // 场景：清单含重复配置或开关指向文本，解析失败
+        for text in [
+            format!("{BASE}{RAW}{RAW}"),
+            format!("{BASE}{BOOL}").replace("bool", "text"),
+        ] {
+            assert!(Manifest::parse(&text, "demo").is_err());
+        }
     }
 }

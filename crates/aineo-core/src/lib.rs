@@ -1,14 +1,23 @@
 //! aineo 核心库：软件目录、清单、安装与启动。
 //! CLI、MCP Server 和 GUI 都只调用这里，人和 Agent 走的是同一套逻辑。
 
+pub mod action;
 pub mod activity;
+pub mod backup;
+#[cfg(test)]
+mod fixtures;
+pub mod guide;
 pub mod home;
 pub mod id;
 pub mod install;
 pub mod launch;
 pub mod logs;
 pub mod manifest;
+pub mod prefs;
 pub mod registry;
+pub mod scaffold;
+pub mod settings;
+pub mod toggle;
 
 /// 当前版本号，与工作区 Cargo.toml 一致。
 pub fn version() -> &'static str {
