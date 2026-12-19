@@ -13,6 +13,7 @@ pub mod install;
 pub mod launch;
 pub mod logs;
 pub mod manifest;
+pub mod migrate;
 pub mod prefs;
 pub mod registry;
 pub mod scaffold;

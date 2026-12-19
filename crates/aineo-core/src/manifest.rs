@@ -3,6 +3,12 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrate: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated_from: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub com: Vec<Component>,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -25,6 +31,11 @@ pub struct Manifest {
     pub toggle: Vec<Toggle>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action: Vec<Action>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Component {
+    pub dll: PathBuf,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -188,6 +199,22 @@ impl Setting {
 
 impl Manifest {
     fn validate(&mut self) -> Result<(), String> {
+        for c in &self.com {
+            if !c
+                .dll
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+                || c.dll
+                    .components()
+                    .any(|p| !matches!(p, std::path::Component::Normal(_)))
+                || c.dll.to_string_lossy().contains(':')
+            {
+                return Err(format!(
+                    "系统登记需要软件内的相对 DLL 路径「{}」",
+                    c.dll.display()
+                ));
+            }
+        }
         use std::collections::HashSet;
         let mut ids = HashSet::new();
         for id in self

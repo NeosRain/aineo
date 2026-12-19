@@ -1,5 +1,5 @@
 //! 组合开关按固定顺序执行，各部分分别报告状态。
-mod system;
+pub(crate) mod system;
 use crate::{
     activity,
     home::Home,

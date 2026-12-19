@@ -1,3 +1,18 @@
+#[test]
+fn 迁移预演不改动() {
+    // 场景：清单禁止迁移，预演仍输出位置和原因，不创建副本或记录
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    let text = "id='x'\nname='X'\nmigrate=false\n[run]\nprogram='x.exe'\ncwd='.'\n[source]\nkind='local'\npath='.'";
+    fs::write(dir.join("aineo.toml"), text).unwrap();
+    let plan = json_output(tmp.path(), &["migrate", "x", "--dry-run"]);
+    assert!(plan["reason"].as_str().unwrap().contains("禁止"));
+    assert!(Path::new(plan["to"].as_str().unwrap()).ends_with("apps/x/app"));
+    assert_eq!(fs::read_to_string(dir.join("aineo.toml")).unwrap(), text);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
 use serde_json::{Value, json};
 use std::{
     fs,

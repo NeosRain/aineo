@@ -6,7 +6,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 pub struct SystemHost;
 const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
-fn utility(name: &str) -> Result<Command> {
+pub(crate) fn utility(name: &str) -> Result<Command> {
     let root = std::env::var_os("SystemRoot")
         .ok_or_else(|| invalid(Path::new(name), "找不到 Windows 系统目录"))?;
     let mut cmd = Command::new(Path::new(&root).join("System32").join(name));
@@ -18,7 +18,7 @@ fn utility(name: &str) -> Result<Command> {
     Ok(cmd)
 }
 
-fn execute(cmd: &mut Command) -> Result<String> {
+pub(crate) fn execute(cmd: &mut Command) -> Result<String> {
     let path = Path::new(cmd.get_program()).to_owned();
     let out = cmd.output().map_err(io_error(&path))?;
     if !out.status.success() {

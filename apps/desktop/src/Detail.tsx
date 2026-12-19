@@ -8,6 +8,7 @@ import {
 } from "@fluentui/react-icons";
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
+import { Migration } from "./Migration";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
 
@@ -127,7 +128,9 @@ export function Detail({ categories, changed, id, close, busy, act, running, rev
       </div>
       <dl>
         <dt>{t("source")}</dt><dd>{local ? t("localInfo") : copy ? t("copyInfo") : sourceLabel(app.source)}</dd>
-        <dt>{t("location")}</dt><dd>{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}</dd>
+        <dt>{t("location")}</dt><dd>{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}
+        {(local || copy) && <Migration id={id} busy={busy} running={app.running} revision={revision}
+          changed={changed} notify={notify}/>}</dd>
         <dt>{t("entry")}</dt><dd title={app.cwd}>{[app.program, ...app.args].join(" ")}</dd>
         <dt>{t("category")}</dt><dd>
           <select aria-label={t("category")} disabled={busy || saving} value={app.category ?? ""}

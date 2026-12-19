@@ -218,6 +218,9 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             }
         };
         let manifest = Manifest {
+            migrate: None,
+            migrated_from: None,
+            com: vec![],
             config: vec![],
             setting: vec![],
             toggle: vec![],

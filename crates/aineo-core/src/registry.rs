@@ -307,6 +307,10 @@ pub(crate) fn ensure_apps(root: &Path, src: Option<&Path>) -> Result<PathBuf> {
 
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
     fs::create_dir(dest).map_err(io_error(dest))?;
+    copy_contents(src, dest)
+}
+
+pub(crate) fn copy_contents(src: &Path, dest: &Path) -> Result<()> {
     for entry in fs::read_dir(src).map_err(io_error(src))? {
         let entry = entry.map_err(io_error(src))?;
         let path = entry.path();
@@ -411,6 +415,9 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
     let apps = prepare_apps(home, &src)?;
     let dir = apps.join(&id);
     let manifest = Manifest {
+        migrate: None,
+        migrated_from: None,
+        com: vec![],
         config: vec![],
         setting: vec![],
         toggle: vec![],
@@ -474,6 +481,13 @@ pub(crate) fn check_tree(path: &Path) -> Result<bool> {
 
 pub fn uninstall(home: &Home, id: &str, purge: bool) -> Result<()> {
     let app = info(home, id)?;
+    let _migration = crate::migrate::if_present(&app.dir)?;
+    if app.manifest.migrated_from.is_some() {
+        return Err(invalid(
+            &app.dir,
+            "请先还原迁移，避免删除还原记录或破坏自启",
+        ));
+    }
     let dir = &app.dir;
     if purge || matches!(app.manifest.source, Source::Local { .. }) {
         check_tree(dir)?;
