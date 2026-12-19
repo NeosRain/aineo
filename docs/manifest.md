@@ -13,6 +13,9 @@ id = "hotkeyhint"
 name = "HotkeyHint"
 version = ""
 description = ""
+category = "系统工具"
+tags = ["键盘", "快捷键"]
+homepage = "https://example.org/hotkeyhint"
 
 [run]
 program = "HotkeyHint.exe"
@@ -111,6 +114,9 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 |---|---|
 | `id` | 必须与软件文件夹名一致，长度 1–64，只允许 `a-z`、`0-9`、`-`。默认从原文件夹名生成，小写化并合并分隔符，去掉首尾连字符。生成失败或重名时用 `--id` 指定。 |
 | `name` | 显示名称，登记时使用原文件夹名。 |
+| `category` | 可选主分类。桌面按偏好中的名单排序，未填写或不在名单中时归入未分类。 |
+| `tags` | 可选字符串数组，供搜索和按标签分组。 |
+| `homepage` | 可选主页，仅接受 HTTP 或 HTTPS 网址。GitHub 安装自动填写仓库网址。 |
 | `version`、`description` | 版本和说明，省略时为空字符串。 |
 | `run.program` | 相对工作目录的程序名或 PATH 中的命令，不能是空字符串或纯空白。 |
 | `run.args` | 字符串数组，每个元素是一个参数，省略时为空数组。 |
@@ -120,3 +126,9 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 指定 `--entry` 时按 shell-words 引号规则拆分程序和参数。例如 `npm run dev` 对应 `program = "npm"` 和 `args = ["run", "dev"]`。未指定时只查找顶层的 exe 文件，必须恰好有一个。登记不会启动程序。
 
 原有 `local` 和 `copy` 清单无需迁移。旧草案的单字段 `entry` 应拆为 `[run]` 下的三个字段。扫描时跳过安装暂存目录 `.staging-<id>`，遇到无效清单时仍列出文件夹名和原因，其他软件正常显示。
+
+## 管理主分类和标签
+
+旧清单无需迁移。根目录的 `settings.toml` 可用 `categories = ["AI", "硬件", "系统工具", "媒体", "开发", "其他"]` 指定顺序，这是默认名单。用 `aineo categories` 查看，追加 `--add 名称`、`--rename 旧名 新名` 或 `--remove 名称` 编辑。改名同步修改清单，删除清空对应软件的主分类。
+
+用 `aineo category hotkeyhint 系统工具` 指定名单中的主分类，用 `aineo category hotkeyhint --clear` 清空。用 `aineo tag hotkeyhint --add 输入 --remove 键盘` 修改标签。更新软件保留用户选择。

@@ -10,7 +10,7 @@ import {
 } from "@fluentui/react-icons";
 import { AddDialog } from "./AddDialog";
 import { Detail, Icon, RunButton, Status, type Action } from "./Detail";
-import { filterApps, groupByTags, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
+import { filterApps, groupByCategory, groupByTags, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 import "./style.css";
 
@@ -20,7 +20,7 @@ const modes = { card: Apps20Regular, grid: Grid20Regular, list: List20Regular };
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
-type Prefs = { backup_keep: number };
+type Prefs = { categories: string[]; backup_keep: number };
 
 function Settings({ notify }: { notify: (message: string) => void }) {
   const [info, setInfo] = useState<string[]>([]);
@@ -32,6 +32,22 @@ function Settings({ notify }: { notify: (message: string) => void }) {
     Promise.all([invoke<string>("home_dir"), getVersion()]).then(setInfo).catch(e => setError(String(e)));
     invoke<Prefs>("get_prefs").then(setPrefs).catch(e => setPrefError(String(e)));
   }, []);
+
+  async function editCategories(action: string, name: string, newName?: string, to?: number) {
+    setSaving(true);
+    setPrefError("");
+    try {
+      setPrefs(await invoke<Prefs>("edit_categories", { action, name, newName, to }));
+      return true;
+    } catch (e) {
+      setPrefError(String(e));
+      try { setPrefs(await invoke<Prefs>("get_prefs")); }
+      catch (err) { notify(String(err)); }
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function save(input: string) {
     const backupKeep = parseValue("number", input);
@@ -62,6 +78,29 @@ function Settings({ notify }: { notify: (message: string) => void }) {
         {prefError && <div role="alert">{prefError}</div>}
       </div>
     </section>
+    {prefs && <section><h3>{t("category")}</h3>
+      {prefs.categories.map((name, i) => <form className="metadata" key={name} onSubmit={e => {
+        e.preventDefault();
+        const next = String(new FormData(e.currentTarget).get("name")).trim();
+        if (next !== name) void editCategories("rename", name, next);
+      }}>
+        <input name="name" required aria-label={name} defaultValue={name} disabled={saving}/>
+        <button disabled={saving}>{t("renameCategory")}</button>
+        <button type="button" disabled={saving || !i} aria-label={t("up") + name}
+          onClick={() => editCategories("move", name, undefined, i - 1)}>↑</button>
+        <button type="button" disabled={saving || i === prefs.categories.length - 1} aria-label={t("down") + name}
+          onClick={() => editCategories("move", name, undefined, i + 1)}>↓</button>
+        <button type="button" disabled={saving} onClick={() => editCategories("remove", name)}>{t("deleteCategory")}</button>
+      </form>)}
+      <form className="metadata" onSubmit={async e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (await editCategories("add", String(new FormData(form).get("name")).trim())) form.reset();
+      }}>
+        <input name="name" required aria-label={t("newCategory")} placeholder={t("newCategory")} disabled={saving}/>
+        <button className="primary" disabled={saving}>{t("addCategory")}</button>
+      </form>
+    </section>}
     {error ? <p role="alert">{error}</p> : <dl>
       <dt>{t("root")}</dt><dd>{info[0]} <button disabled={!info[0]}
         onClick={() => invoke("open_home").catch(e => notify(String(e)))}>{t("openRoot")}</button></dd>
@@ -76,6 +115,8 @@ function Settings({ notify }: { notify: (message: string) => void }) {
 export function App() {
   const [page, setPage] = useState<Page>("library");
   const [mode, setMode] = useState(() => loadViewMode());
+  const [categories, setCategories] = useState<string[]>([]);
+  const [byTags, setByTags] = useState(false);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ListView>();
   const [error, setError] = useState("");
@@ -95,6 +136,8 @@ export function App() {
   useEffect(() => {
     if (page !== "library") return;
     let active = true;
+    invoke<Prefs>("get_prefs").then(p => { if (active) setCategories(p.categories); })
+      .catch(e => { if (active) notify(String(e)); });
     let timer: number;
     async function read() {
       try {
@@ -145,6 +188,11 @@ export function App() {
           <h1>{t("library")} <small>{apps.length} {t("count")}</small></h1>
           <label className="search"><Search16Regular/><input type="search" placeholder={t("search")}
             aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/></label>
+          <select aria-label={t("grouping")} value={byTags ? "tags" : "category"}
+            onChange={e => setByTags(e.target.value === "tags")}>
+            <option value="category">{t("byCategory")}</option>
+            <option value="tags">{t("byTags")}</option>
+          </select>
           <div className="modes">{(Object.keys(modes) as (keyof typeof modes)[]).map(key => {
             const Glyph = modes[key];
             return <button key={key} {...iconButtonProps(key)} aria-pressed={mode === key}
@@ -156,7 +204,7 @@ export function App() {
         {view?.errors.map(({ folder, reason }) => <p role="alert" key={folder}>{folder} · {reason}</p>)}
         {!filtered.length && !error && <div className="empty"><Library20Regular/>
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}
-        {groupByTags(filtered).map(({ tag, apps }) => <section key={tag}>
+        {(byTags ? groupByTags(filtered) : groupByCategory(filtered, categories)).map(({ tag, apps }, i) => <section key={i + tag}>
           <h3>{tag} <small>{apps.length}</small></h3>
           <div className={mode}>{apps.map(app => <article key={app.id} aria-current={selected === app.id}>
             <button className="item" onClick={() => select(app.id)} title={app.name}>
@@ -176,7 +224,7 @@ export function App() {
         </section>)}
       </>}
     </main>
-    {selected && <Detail key={selected} id={selected} close={() => select("")} act={act}
+    {selected && <Detail categories={categories} changed={() => refresh(n => n + 1)} key={selected} id={selected} close={() => select("")} act={act}
       running={apps.find(app => app.id === selected)?.running} revision={revision}
       busy={!!busy} notify={notify}/>}
     {adding && <AddDialog close={added => {

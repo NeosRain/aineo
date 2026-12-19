@@ -711,3 +711,20 @@ fn git更新不能被重定向到外部工作树() {
         assert_eq!(fs::read(app.dir.join("app/main.py")).unwrap(), b"one");
     });
 }
+
+#[test]
+fn github安装自动填主页() {
+    // 场景：安装 GitHub Release 后，磁盘清单记录仓库主页
+    scenario(|h| {
+        release(h, "v1", &["demo.exe"], b"one", true);
+        install(h, "org/My_Tool", Default::default()).unwrap();
+        assert_eq!(
+            registry::info(h, "my-tool")
+                .unwrap()
+                .manifest
+                .homepage
+                .as_deref(),
+            Some("https://github.com/org/My_Tool")
+        );
+    });
+}
