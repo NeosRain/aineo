@@ -1,10 +1,14 @@
 //! aineo 命令行入口。
 
 use aineo_core::{
+    action, backup, guide,
     home::{Home, resolve_home},
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
+    manifest::Kind,
+    prefs,
     registry::{self, RegisterOptions},
+    scaffold, settings, toggle,
 };
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -19,6 +23,52 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 查看配置文件、设置项、开关和操作
+    Settings {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 修改设置项，写入前自动备份
+    Set {
+        id: String,
+        setting: String,
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
+    /// 打开或关闭开关
+    Toggle {
+        id: String,
+        toggle: String,
+        #[arg(value_parser=["on","off"])]
+        state: String,
+    },
+    /// 执行一次操作
+    Action { id: String, action: String },
+    /// 读取配置原文，或从文件写入
+    Config {
+        id: String,
+        config: String,
+        #[arg(long)]
+        write: Option<PathBuf>,
+    },
+    /// 按时间倒序列出配置备份
+    Backups { id: String, config: String },
+    /// 还原指定配置备份
+    Restore {
+        id: String,
+        config: String,
+        backup: String,
+    },
+    /// 创建软件文件夹和清单
+    New { name: String },
+    /// 显示接入规范
+    Guide,
+    /// 查看或修改 aineo 偏好
+    Prefs {
+        #[arg(long)]
+        backup_keep: Option<usize>,
+    },
     /// 通过标准输入输出运行 MCP Server
     Mcp,
     /// 从 GitHub 安装软件
@@ -116,6 +166,111 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Settings { id, json } => {
+            let view = settings::describe(&home, &id)?;
+            if json {
+                println!("{}", serde_json::to_string(&view)?);
+            } else {
+                for c in view.configs {
+                    println!("配置文件 {}  {}  {}", c.id, c.format, c.path.display());
+                    if let Some(error) = c.error {
+                        println!("! {error}");
+                    }
+                    for s in c.settings {
+                        println!(
+                            "  {}  {} = {}  {}  {}",
+                            s.id,
+                            s.label,
+                            s.value,
+                            json!(s.kind),
+                            json!(s.apply)
+                        );
+                        if let Some(help) = s.help {
+                            println!("    {help}")
+                        }
+                        for choice in s.options {
+                            println!("    {}  {}", choice.value, choice.label);
+                        }
+                    }
+                }
+                for t in view.toggles {
+                    println!("开关 {}  {}  {}", t.id, t.label, t.state);
+                    for part in t.parts {
+                        if let Some(e) = part.error {
+                            println!("! {e}")
+                        }
+                    }
+                }
+                for a in view.actions {
+                    println!("操作 {}  {}", a.id, a.label);
+                }
+            }
+        }
+        Command::Set { id, setting, value } => {
+            let app = registry::info(&home, &id)?;
+            let s = app
+                .manifest
+                .setting
+                .iter()
+                .find(|s| s.id == setting)
+                .ok_or_else(|| format!("软件「{id}」没有设置项「{setting}」"))?;
+            let raw = json!(value);
+            let value = match s.kind {
+                Kind::Text => raw,
+                Kind::Select if s.options.iter().any(|o| o.value == raw) => raw,
+                _ => serde_json::from_str(&value).unwrap_or(raw),
+            };
+            println!("{}", json!(settings::set(&home, &id, &setting, value)?));
+        }
+        Command::Toggle { id, toggle, state } => println!(
+            "{}",
+            json!(toggle::set(
+                &home,
+                &toggle::SystemHost,
+                &id,
+                &toggle,
+                state == "on"
+            )?)
+        ),
+        Command::Action { id, action } => {
+            let result = action::run(&home, &id, &action)?;
+            println!("{}", json!(result));
+            if result.timed_out {
+                return Err(format!("软件「{id}」操作「{action}」超时，已结束进程").into());
+            }
+        }
+        Command::Config { id, config, write } => {
+            if let Some(path) = write {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("软件「{id}」无法读取「{}」：{e}", path.display()))?;
+                println!(
+                    "{}",
+                    json!(settings::write_raw(&home, &id, &config, &text)?)
+                );
+            } else {
+                print!("{}", settings::read_raw(&home, &id, &config)?);
+            }
+        }
+        Command::Backups { id, config } => {
+            for b in backup::list(&home, &id, &config)? {
+                println!("{}", b.name)
+            }
+        }
+        Command::Restore { id, config, backup } => {
+            println!("{}", json!(backup::restore(&home, &id, &config, &backup)?))
+        }
+        Command::New { name } => {
+            let app = scaffold::new_app(&home, &name)?;
+            println!("已新建：{}  {}", app.manifest.id, app.dir.display());
+        }
+        Command::Guide => print!("{}", guide::GUIDE),
+        Command::Prefs { backup_keep } => {
+            let p = match backup_keep {
+                Some(n) => prefs::set_backup_keep(&home, n)?,
+                None => prefs::load(&home)?,
+            };
+            println!("backup_keep = {}", p.backup_keep);
+        }
         Command::Mcp => tokio::runtime::Runtime::new()?.block_on(aineo_mcp::serve(home))?,
         Command::Install {
             repo,

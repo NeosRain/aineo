@@ -1,0 +1,442 @@
+//! 读取软件自己的配置。所有写入共用锁、备份和原子替换。
+mod document;
+use crate::{
+    activity,
+    backup::{self, Backup},
+    home::Home,
+    launch,
+    manifest::{Apply, Choice, ConfigFile, Kind, Setting},
+    prefs,
+    registry::{self, App, Result, checked_child, invalid, io_error},
+    toggle::{self, Host, SystemHost, ToggleView},
+};
+use document::Document;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Debug, Serialize)]
+pub struct AppSettings {
+    pub configs: Vec<ConfigView>,
+    pub toggles: Vec<ToggleView>,
+    pub actions: Vec<ActionView>,
+}
+#[derive(Debug, Serialize)]
+pub struct ConfigView {
+    pub id: String,
+    pub path: PathBuf,
+    pub format: String,
+    pub exists: bool,
+    pub settings: Vec<SettingView>,
+    pub error: Option<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct SettingView {
+    pub id: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub kind: Kind,
+    pub options: Vec<Choice>,
+    pub apply: Apply,
+    pub value: Value,
+}
+#[derive(Debug, Serialize)]
+pub struct ActionView {
+    pub id: String,
+    pub label: String,
+    pub help: Option<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct SetOutcome {
+    pub needs_restart: bool,
+    pub backup: Option<Backup>,
+}
+
+pub(crate) fn expand(dir: &Path, source: &str) -> Result<String> {
+    let mut s = source
+        .replace("{app}", &dir.join("app").to_string_lossy())
+        .replace("{dir}", &dir.to_string_lossy());
+    for var in ["APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMDATA"] {
+        let token = format!("%{var}%");
+        if s.contains(&token) {
+            s = s.replace(
+                &token,
+                &std::env::var(var).map_err(|e| invalid(dir, format!("无法展开 {token}：{e}")))?,
+            );
+        }
+    }
+    Ok(s)
+}
+fn config_path(app: &App, c: &ConfigFile) -> Result<PathBuf> {
+    let raw = expand(&app.dir, &c.path)?;
+    let p = Path::new(&raw);
+    if (!p.is_absolute()
+        && (p.has_root() || matches!(p.components().next(), Some(Component::Prefix(_)))))
+        || p.components().any(|s| s == Component::ParentDir)
+    {
+        return Err(invalid(p, "配置路径不能越界"));
+    }
+    let path = app.dir.join(p);
+    for parent in path.ancestors().skip(1) {
+        if parent == app.dir {
+            break;
+        }
+        if parent.parent().is_some() && checked_child(parent)?.is_some_and(|m| !m.is_dir()) {
+            return Err(invalid(parent, "配置文件的父路径必须是文件夹"));
+        }
+    }
+    if checked_child(&path)?.is_some_and(|m| !m.is_file()) {
+        return Err(invalid(&path, "配置文件必须是普通文件"));
+    }
+    Ok(path)
+}
+pub(crate) fn config<'a>(app: &'a App, id: &str) -> Result<&'a ConfigFile> {
+    app.manifest
+        .config
+        .iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| invalid(&app.dir, format!("没有配置文件「{id}」")))
+}
+fn setting<'a>(app: &'a App, id: &str) -> Result<&'a Setting> {
+    app.manifest
+        .setting
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| invalid(&app.dir, format!("没有设置项「{id}」")))
+}
+fn read(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_error(path)(e)),
+    }
+}
+fn parse(path: &Path, c: &ConfigFile, text: Option<&str>) -> Result<Document> {
+    Document::parse(&c.format, text).map_err(|e| invalid(path, e))
+}
+pub(crate) fn boolean(app: &App, id: &str) -> Result<Option<bool>> {
+    let s = setting(app, id)?;
+    let c = config(app, &s.config)?;
+    let path = config_path(app, c)?;
+    let text = read(&path)?;
+    Ok(parse(&path, c, text.as_deref())?
+        .get(s)
+        .and_then(|v| v.as_bool()))
+}
+pub fn describe(home: &Home, id: &str) -> Result<AppSettings> {
+    describe_with_host(home, &SystemHost, id)
+}
+pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppSettings> {
+    let app = registry::info(home, id)?;
+    let m = &app.manifest;
+    let mut configs = vec![];
+    for c in &m.config {
+        let mut path = PathBuf::from(&c.path);
+        let mut exists = false;
+        let result = (|| {
+            path = config_path(&app, c)?;
+            exists = path.try_exists().map_err(io_error(&path))?;
+            if !exists || !m.setting.iter().any(|s| s.config == c.id) {
+                return Ok(None);
+            }
+            parse(&path, c, read(&path)?.as_deref()).map(Some)
+        })();
+        let (doc, error) = match result {
+            Ok(d) => (d, None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        let settings = m
+            .setting
+            .iter()
+            .filter(|s| s.config == c.id)
+            .map(|s| SettingView {
+                id: s.id.clone(),
+                label: s.label.clone(),
+                help: s.help.clone(),
+                kind: s.kind,
+                options: s.options.clone(),
+                apply: s.apply.unwrap_or(c.apply),
+                value: doc.as_ref().and_then(|d| d.get(s)).unwrap_or(Value::Null),
+            })
+            .collect();
+        configs.push(ConfigView {
+            id: c.id.clone(),
+            path,
+            format: c.format.clone(),
+            exists,
+            settings,
+            error,
+        });
+    }
+    let toggles = m
+        .toggle
+        .iter()
+        .map(|t| toggle::view(&app, host, t))
+        .collect();
+    let actions = m
+        .action
+        .iter()
+        .map(|a| ActionView {
+            id: a.id.clone(),
+            label: a.label.clone(),
+            help: a.help.clone(),
+        })
+        .collect();
+    Ok(AppSettings {
+        configs,
+        toggles,
+        actions,
+    })
+}
+pub fn read_raw(home: &Home, id: &str, key: &str) -> Result<String> {
+    let app = registry::info(home, id)?;
+    let path = config_path(&app, config(&app, key)?)?;
+    fs::read_to_string(&path).map_err(io_error(&path))
+}
+pub fn write_raw(home: &Home, id: &str, key: &str, text: &str) -> Result<SetOutcome> {
+    activity::tracked(home, id, "write_config", key, || {
+        let app = registry::info(home, id)?;
+        replace(home, &app, config(&app, key)?, text)
+    })
+}
+pub(crate) fn replace(home: &Home, app: &App, c: &ConfigFile, text: &str) -> Result<SetOutcome> {
+    write(home, &SystemHost, app, c, c.apply, |_, _| {
+        Ok(text.to_owned())
+    })
+}
+pub fn set(home: &Home, id: &str, key: &str, value: Value) -> Result<SetOutcome> {
+    set_with_host(home, &SystemHost, id, key, value)
+}
+pub fn set_with_host(
+    home: &Home,
+    host: &dyn Host,
+    id: &str,
+    key: &str,
+    value: Value,
+) -> Result<SetOutcome> {
+    activity::tracked(home, id, "set_setting", key, || {
+        edit(home, host, &registry::info(home, id)?, key, value)
+    })
+}
+pub(crate) fn edit(
+    home: &Home,
+    host: &dyn Host,
+    app: &App,
+    key: &str,
+    value: Value,
+) -> Result<SetOutcome> {
+    let s = setting(app, key)?;
+    let c = config(app, &s.config)?;
+    write(
+        home,
+        host,
+        app,
+        c,
+        s.apply.unwrap_or(c.apply),
+        |path, old| {
+            let text = parse(path, c, old)?
+                .edit(s, value, old)
+                .map_err(|e| invalid(path, e))?;
+            Ok(text)
+        },
+    )
+}
+fn write(
+    home: &Home,
+    host: &dyn Host,
+    app: &App,
+    c: &ConfigFile,
+    apply: Apply,
+    render: impl FnOnce(&Path, Option<&str>) -> Result<String>,
+) -> Result<SetOutcome> {
+    let lock = app.dir.join("settings.lock");
+    checked_child(&lock)?;
+    let guard = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(io_error(&lock))?;
+    guard.lock().map_err(io_error(&lock))?;
+    let path = config_path(app, c)?;
+    let old = read(&path)?;
+    let text = render(&path, old.as_deref())?;
+    parse(&path, c, Some(&text))?;
+    let needs_restart = apply == Apply::Restart
+        && (matches!(
+            launch::try_status(home, &app.manifest.id)?,
+            launch::RunState::Running { .. }
+        ) || toggle::running(app, host)?);
+    let backup = old
+        .as_ref()
+        .map(|raw| backup::save(home, app, c, raw.as_bytes()))
+        .transpose()?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid(&path, "缺少父文件夹"))?;
+    fs::create_dir_all(parent).map_err(io_error(parent))?;
+    prefs::atomic_write(&path, &text)?;
+    Ok(SetOutcome {
+        needs_restart,
+        backup,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::*;
+    use serde_json::json;
+    const INI: &str = r#"
+[[config]]
+id="ui"
+path="{dir}/config/ui.ini"
+[[setting]]
+id="mode"
+config="ui"
+label="连接"
+type="select"
+key="connection.mode"
+options=[{value="wired",label="有线"},{value="wifi",label="无线"}]
+"#;
+    const ORIGINAL: &str = "[connection]\nmode=wired\nport=42\n[other]\nmode=keep\n";
+    #[test]
+    fn 改ini设置先备份且只改这一项() {
+        // 场景：修改 INI 下拉选项，备份原文并保留其余节和键
+        let (_tmp, h, d) = app(INI);
+        fs::write(d.join("config/ui.ini"), ORIGINAL).unwrap();
+        let result = set(&h, "demo", "mode", json!("wifi")).unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("backups/ui").join(result.backup.unwrap().name)).unwrap(),
+            ORIGINAL
+        );
+        let text = read_raw(&h, "demo", "ui").unwrap();
+        assert!(
+            text.contains("mode=wifi")
+                && text.contains("port=42")
+                && text.contains("[other]")
+                && text.contains("mode=keep")
+        );
+    }
+    #[test]
+    fn 修改ini布尔值保留其他行和注释() {
+        // 场景：带注释和同名键的 INI，开关使用自定义编码，保留无关行和原换行
+        let extra = BOOL.replace("data.json", "data.ini").replace(
+            "key=\"visible\"",
+            "key=\"ui.visible\"\ntrue_value='1'\nfalse_value='0'",
+        );
+        let (_tmp, h, d) = app(&extra);
+        fs::write(
+            d.join("config/data.ini"),
+            "; 示例\r\n[other]\r\nvisible=1\r\n[ui]\r\nvisible = 1\r\npath=C:\\foo\r\n",
+        )
+        .unwrap();
+        assert_eq!(describe(&h, "demo").unwrap().toggles[0].state, "on");
+        set(&h, "demo", "visible", json!(false)).unwrap();
+        assert_eq!(
+            read_raw(&h, "demo", "data").unwrap(),
+            "; 示例\r\n[other]\r\nvisible=1\r\n[ui]\r\nvisible = 0\r\npath=C:\\foo\r\n"
+        );
+    }
+    #[test]
+    fn 拒绝配置相对路径越界() {
+        // 场景：配置声明试图访问上级目录，读写都失败
+        let (_tmp, h, d) = app(&RAW.replace("config/data.json", "../data.json"));
+        fs::write(d.parent().unwrap().join("data.json"), "123").unwrap();
+        assert!(read_raw(&h, "demo", "data").is_err());
+        assert!(write_raw(&h, "demo", "data", "456").is_err());
+    }
+    const NUM: &str = r#"
+[[setting]]
+id="num"
+config="data"
+label="数字"
+type="number"
+key="items.0.n"
+"#;
+    #[test]
+    fn 改json嵌套值保持键顺序() {
+        // 场景：按数组下标修改嵌套字段，键顺序不变
+        let (_tmp, h, _) = app(&format!("{RAW}{NUM}"));
+        write_raw(&h, "demo", "data", r#"{"z":1,"items":[{"n":2}],"a":3}"#).unwrap();
+        set(&h, "demo", "num", json!(9)).unwrap();
+        let text = read_raw(&h, "demo", "data").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap().to_string(),
+            r#"{"z":1,"items":[{"n":9}],"a":3}"#
+        );
+    }
+    #[test]
+    fn 改toml保留注释() {
+        // 场景：改 TOML 数组表中的数字，保留行尾注释与空格
+        let (_tmp, h, _) = app(&format!("{RAW}{NUM}").replace(".json", ".toml"));
+        write_raw(&h, "demo", "data", "[[items]]\nn  =  2 # 说明\n").unwrap();
+        set(&h, "demo", "num", json!(3)).unwrap();
+        assert_eq!(
+            read_raw(&h, "demo", "data").unwrap(),
+            "[[items]]\nn  =  3 # 说明\n"
+        );
+    }
+    #[test]
+    fn 非法值被拒绝且文件不变() {
+        // 场景：选项不存在或类型错误，拒绝写入
+        let (_tmp, h, d) = app(INI);
+        fs::write(d.join("config/ui.ini"), ORIGINAL).unwrap();
+        for value in [json!("none"), json!(false)] {
+            assert!(set(&h, "demo", "mode", value).is_err());
+        }
+        assert_eq!(read_raw(&h, "demo", "ui").unwrap(), ORIGINAL);
+    }
+    #[test]
+    fn 写入格式错误的原文被拒绝() {
+        // 场景：原文格式错误，保留原文件
+        let (_tmp, h, _) = app(RAW);
+        write_raw(&h, "demo", "data", "{}").unwrap();
+        assert!(write_raw(&h, "demo", "data", "{").is_err());
+        assert_eq!(read_raw(&h, "demo", "data").unwrap(), "{}");
+    }
+    #[test]
+    fn 没有设置项时可读写原文() {
+        // 场景：只声明配置文件，首次写入创建文件，再写先备份
+        let (_tmp, h, _) = app(RAW);
+        assert!(
+            write_raw(&h, "demo", "data", "{}")
+                .unwrap()
+                .backup
+                .is_none()
+        );
+        assert!(
+            write_raw(&h, "demo", "data", "[]")
+                .unwrap()
+                .backup
+                .is_some()
+        );
+        assert_eq!(read_raw(&h, "demo", "data").unwrap(), "[]");
+    }
+    #[test]
+    fn 重启项在运行时提示需要重启() {
+        // 场景：外部进程运行时提示重启，未运行或热更新时无需重启
+        use crate::toggle::tests::{Fake, PROCESS};
+        for (running, apply, expected) in [
+            (true, "restart", true),
+            (false, "restart", false),
+            (true, "hot", false),
+        ] {
+            let extra = BOOL.replace(
+                "type=\"bool\"",
+                &format!("type=\"bool\"\napply=\"{apply}\""),
+            );
+            let (_tmp, h, _) = app(&format!("{extra}{PROCESS}"));
+            let host = Fake::new(running, false);
+            assert_eq!(
+                set_with_host(&h, &host, "demo", "visible", json!(true))
+                    .unwrap()
+                    .needs_restart,
+                expected
+            );
+        }
+    }
+}

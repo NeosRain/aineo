@@ -353,6 +353,10 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
     let apps = prepare_apps(home, &src)?;
     let dir = apps.join(&id);
     let manifest = Manifest {
+        config: vec![],
+        setting: vec![],
+        toggle: vec![],
+        action: vec![],
         id,
         name,
         version: String::new(),

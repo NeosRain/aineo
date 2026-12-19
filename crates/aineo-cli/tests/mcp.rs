@@ -116,11 +116,11 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有十个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有二十个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 20);
     for name in [
         "list_apps",
         "get_app",
@@ -132,6 +132,16 @@ fn 列出全部工具() {
         "update_app",
         "uninstall_app",
         "recent_activity",
+        "get_settings",
+        "set_setting",
+        "read_config",
+        "write_config",
+        "list_backups",
+        "restore_backup",
+        "set_toggle",
+        "run_action",
+        "create_app",
+        "get_integration_guide",
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert!(有中文(&tool["description"]));
@@ -140,7 +150,14 @@ fn 列出全部工具() {
             tool["annotations"]["readOnlyHint"] == true,
             matches!(
                 name,
-                "list_apps" | "get_app" | "read_logs" | "recent_activity"
+                "list_apps"
+                    | "get_app"
+                    | "read_logs"
+                    | "recent_activity"
+                    | "get_settings"
+                    | "read_config"
+                    | "list_backups"
+                    | "get_integration_guide"
             )
         );
         if name == "uninstall_app" {
@@ -308,4 +325,58 @@ fn 日志按行数限制读取() {
     let lines = client.ok("read_logs", json!({"id":"demo","lines":3000}));
     assert_eq!(lines.as_array().unwrap().len(), 2000);
     assert_eq!(lines[1999], "end");
+}
+mod common;
+#[test]
+fn 通过mcp查看设置并拨开关() {
+    // 场景：Agent 查看设置、关闭再打开布尔开关，不操作系统自启和进程
+    let mut c = Client::connect();
+    c.ok("create_app", json!({"name":"sample"}));
+    let dir = c.tmp.path().join("apps/sample");
+    common::add_toggle(&dir);
+    fs::write(dir.join("config/ui.json"), r#"{"enabled":true}"#).unwrap();
+    assert_eq!(
+        c.ok("get_settings", json!({"id":"sample"}))["toggles"][0]["state"],
+        "on"
+    );
+    for (on, state) in [(false, "off"), (true, "on")] {
+        assert_eq!(
+            c.ok(
+                "set_toggle",
+                json!({"id":"sample","toggle":"switch","on":on})
+            )["state"],
+            state
+        );
+    }
+}
+#[test]
+fn 通过mcp改设置并还原原文() {
+    // 场景：Agent 修改配置后按名称还原备份，动态包含调用方且不记录配置原文
+    let mut c = Client::connect();
+    let guide = c.ok("get_integration_guide", json!({}));
+    assert!(guide.as_str().unwrap().contains("[[config]]"));
+    c.ok("create_app", json!({"name":"sample"}));
+    common::add_toggle(&c.tmp.path().join("apps/sample"));
+    let args = json!({"id":"sample","config":"ui"});
+    c.ok(
+        "write_config",
+        json!({"id":"sample","config":"ui","text":"{\"enabled\":true}"}),
+    );
+    let changed = c.ok(
+        "set_setting",
+        json!({"id":"sample","setting":"enabled","value":false}),
+    );
+    assert_eq!(changed["needs_restart"], false);
+    let copies = c.ok("list_backups", args.clone());
+    assert_eq!(copies[0]["name"], changed["backup"]["name"]);
+    c.ok(
+        "restore_backup",
+        json!({"id":"sample","config":"ui","backup":copies[0]["name"]}),
+    );
+    assert_eq!(c.ok("read_config", args), "{\"enabled\":true}");
+    let records = c.ok("recent_activity", json!({}));
+    assert_eq!(records.as_array().unwrap().len(), 4);
+    assert_eq!(records[0]["actor"], "mcp:test-agent");
+    assert_eq!(records[0]["action"], "restore_backup");
+    assert_eq!(records[2]["detail"], "ui");
 }

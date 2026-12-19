@@ -1,0 +1,78 @@
+# aineo 接入规范
+
+一句话适配可以直接告诉 AI「请读 `aineo guide`，给这个软件写清单，列出可改的设置、开关和操作，用 `aineo settings <id> --json` 验证。」
+
+新软件用 `aineo new 刷题助手`，进入 `apps/shuatizhushou/app/` 开发，编辑上一级的 `aineo.toml`。已有软件用 `aineo register <文件夹>`，再给清单追加需要的段。四段均可省略。只声明已核实且用户允许控制的文件和程序，避开凭据。
+
+| 段 | 字段与约定 |
+|---|---|
+| 顶层 | `id` 等于软件文件夹名，`name` 为显示名。各新段的 ID 互不重复，用 1–64 位小写字母、数字、连字符。设置项、开关和操作都有 `label`，可加 `help`。 |
+| `[run]`、`[source]` | `program` 相对 `cwd` 或由 PATH 查找，`args` 逐项传参。自带本体用 `kind="copy"` 和 `cwd="app"`，原地登记用 `local` 和绝对路径。 |
+| `[[config]]` | `path` 相对软件文件夹或为绝对路径。可用 `{dir}`、`{app}`、`%APPDATA%`、`%LOCALAPPDATA%`、`%USERPROFILE%`、`%PROGRAMDATA%`。按扩展名推断 `format`（json、toml、ini）。`apply` 默认 restart，支持 hot。只写这一段即可编辑原文。 |
+| `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML 用点分路径，如 `items.0.name`。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。 |
+| `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
+| `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
+
+## 平板摄像头
+
+```toml
+id = "tabletcam"
+name = "平板摄像头"
+[run]
+program = "C:/Program Files/TabletCam/tabletcam.exe"
+cwd = "C:/Program Files/TabletCam"
+[source]
+kind = "local"
+path = "C:/Program Files/TabletCam"
+
+[[config]]
+id = "ui"
+path = "%APPDATA%/TabletCam/ui.ini"
+format = "ini"
+apply = "restart"
+
+[[config]]
+id = "presets"
+path = "%APPDATA%/TabletCam/presets.json"
+
+[[setting]]
+id = "connection-mode"
+label = "连接方式"
+help = "无线连接需先在平板上开启无线调试"
+config = "ui"
+key = "connection.mode"
+type = "select"
+options = [{ value = "wired", label = "有线" }, { value = "wireless", label = "无线" }]
+
+[[action]]
+id = "open-logs"
+label = "打开日志文件夹"
+program = "explorer.exe"
+args = ["%LOCALAPPDATA%/TabletCam/logs"]
+timeout_secs = 60
+```
+
+用 `aineo set tabletcam connection-mode wired` 修改。写前自动备份，默认每个文件保留 10 份，可用 `aineo prefs --backup-keep 3` 调整。用 `aineo backups tabletcam ui` 查备份名，再用 `aineo restore tabletcam ui <备份名>` 还原。看到 `needs_restart=true` 时自行重启。
+
+## 双击任务栏隐藏
+
+将示例中的程序路径、工作目录、来源和计划任务名换成本机实际值。
+
+```toml
+id = "toggletaskbar"
+name = "双击任务栏隐藏"
+[run]
+program = "C:/Tools/AutoHotkey/ToggleTaskbar.exe"
+cwd = "C:/Tools/AutoHotkey"
+[source]
+kind = "local"
+path = "C:/Tools/AutoHotkey"
+
+[[toggle]]
+id = "enabled"
+label = "双击任务栏切换自动隐藏"
+controls = ["process", "autostart"]
+autostart = { schtask = "AutoHideTaskbarToggle" }
+```
+
+`aineo toggle toggletaskbar enabled off` 会同时停止进程和自启。Agent 先用 `get_settings` 核对开关、各部分状态和错误，再用 `set_toggle`。混合状态为 `mixed`。

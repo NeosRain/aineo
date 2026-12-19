@@ -2,6 +2,8 @@
 
 软件文件夹是根目录下的 `apps/<id>/`。放入合法的 `aineo.toml` 即完成登记。根目录由 `AINEO_HOME` 指定，未设置时使用 aineo 可执行文件所在的文件夹。
 
+可选的 `[[config]]`、`[[setting]]`、`[[toggle]]` 和 `[[action]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。
+
 ## 原地登记
 
 `aineo register <路径>` 默认只创建清单。下面是 `apps/hotkeyhint/aineo.toml` 的 Windows 示例，TOML 单引号字符串里的反斜杠按原样读取。
@@ -77,7 +79,7 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 verified = true
 ```
 
-仅安装 zip 或单个免安装 exe。候选不唯一时优先筛选文件名含 `windows`、`win`、`x64` 或 `x86_64` 的资产，仍无法确定时用 `--asset 文件名` 指定。安装程序不受支持。清单的 `version` 与 `source.tag` 一致，`sha256` 是下载资产的摘要。仅在缺少摘要且安装时明确指定 `--no-verify` 的情况下，记录 `sha256 = ""`、`verified = false`。已有摘要始终校验。
+仅安装 zip 或单个免安装 exe。候选不唯一时，按文件名中的词匹配平台、架构和工具链。先排除其他平台和不兼容架构（`darwin` 不算 Windows），优先本机架构（如 `x86_64`、`amd64`、`win64` 同属 x64）。有 `msvc` 时淘汰仅标 `gnu` 的候选。仍无法确定时用 `--asset 文件名` 指定。安装程序不受支持。清单的 `version` 与 `source.tag` 一致，`sha256` 是下载资产的摘要。仅在缺少摘要且安装时明确指定 `--no-verify` 的情况下，记录 `sha256 = ""`、`verified = false`。已有摘要始终校验。
 
 ## 从 Git 仓库安装
 

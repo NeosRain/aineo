@@ -1,0 +1,144 @@
+use super::{Autostart, Home, Host, Path, Result, invalid};
+use crate::{launch, registry::io_error};
+use std::process::Command;
+use sysinfo::{ProcessesToUpdate, System};
+
+pub struct SystemHost;
+const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn utility(name: &str) -> Result<Command> {
+    let root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| invalid(Path::new(name), "找不到 Windows 系统目录"))?;
+    let mut cmd = Command::new(Path::new(&root).join("System32").join(name));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    Ok(cmd)
+}
+
+fn execute(cmd: &mut Command) -> Result<String> {
+    let path = Path::new(cmd.get_program()).to_owned();
+    let out = cmd.output().map_err(io_error(&path))?;
+    if !out.status.success() {
+        return Err(invalid(
+            &path,
+            format!(
+                "系统命令执行失败（{}）：{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+// 用任务计划程序和注册表的类型化属性查询，避免依赖本地化的命令输出。
+// 名称只经环境变量传递，不拼进脚本。
+fn query(name: &str, script: &str) -> Result<bool> {
+    let result = execute(
+        utility("WindowsPowerShell/v1.0/powershell.exe")?
+            .env("AINEO_QUERY_NAME", name)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script]),
+    )?;
+    match result.as_str() {
+        "True" => Ok(true),
+        "False" => Ok(false),
+        _ => Err(invalid(Path::new(name), "无法读取自启状态")),
+    }
+}
+
+// Windows 命令行中，结束引号和内嵌引号前的反斜杠必须成倍转义。
+pub(super) fn command_line(exe: &Path, args: &[String]) -> String {
+    let mut cmd = format!("\"{}\"", exe.display());
+    for arg in args {
+        cmd.push_str(" \"");
+        let mut slashes = 0;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                slashes += 1;
+                continue;
+            }
+            cmd.extend(std::iter::repeat_n(
+                '\\',
+                if ch == '"' { slashes * 2 + 1 } else { slashes },
+            ));
+            cmd.push(ch);
+            slashes = 0;
+        }
+        cmd.extend(std::iter::repeat_n('\\', slashes * 2));
+        cmd.push('"');
+    }
+    cmd
+}
+
+impl Host for SystemHost {
+    fn processes(&self, exe: &Path) -> Result<Vec<u32>> {
+        let mut system = System::new().map_err(|e| invalid(exe, format!("无法查询进程：{e}")))?;
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let normalize = |path: &Path| {
+            dunce::simplified(path)
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase()
+        };
+        let target = normalize(exe);
+        let name = exe
+            .file_name()
+            .ok_or_else(|| invalid(exe, "缺少进程名"))?
+            .to_string_lossy()
+            .to_lowercase();
+        Ok(system
+            .processes()
+            .values()
+            .filter(|p| match p.exe() {
+                Some(path) if !path.as_os_str().is_empty() => normalize(path) == target,
+                _ => p.name().to_string_lossy().to_lowercase() == name,
+            })
+            .map(|p| p.pid().as_u32())
+            .collect())
+    }
+    fn kill(&self, pid: u32) -> Result<()> {
+        execute(utility("taskkill.exe")?.args(["/F", "/PID", &pid.to_string()]))?;
+        Ok(())
+    }
+    fn enabled(&self, source: &Autostart) -> Result<bool> {
+        match source {
+            Autostart::Schtask(name) => query(
+                name,
+                r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\').GetTask($env:AINEO_QUERY_NAME).Enabled"#,
+            ),
+            Autostart::RunKey(name) => query(
+                name,
+                r#"$ErrorActionPreference='Stop'; $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run'); ($null -ne $k -and $k.GetValueNames() -contains $env:AINEO_QUERY_NAME)"#,
+            ),
+        }
+    }
+    fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()> {
+        match source {
+            Autostart::Schtask(name) => execute(utility("schtasks.exe")?.args([
+                "/Change",
+                "/TN",
+                name,
+                if on { "/ENABLE" } else { "/DISABLE" },
+            ]))?,
+            Autostart::RunKey(name) if on => execute(
+                utility("reg.exe")?
+                    .args(["add", RUN, "/v", name, "/t", "REG_SZ", "/d", command, "/f"]),
+            )?,
+            Autostart::RunKey(name) => {
+                execute(utility("reg.exe")?.args(["delete", RUN, "/v", name, "/f"]))?
+            }
+        };
+        Ok(())
+    }
+    fn task(&self, name: &str, run: bool) -> Result<()> {
+        execute(utility("schtasks.exe")?.args([if run { "/Run" } else { "/End" }, "/TN", name]))?;
+        Ok(())
+    }
+    fn launch(&self, home: &Home, id: &str) -> Result<()> {
+        launch::launch(home, id, launch::Mode::Detached)?;
+        Ok(())
+    }
+}

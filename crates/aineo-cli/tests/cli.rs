@@ -243,3 +243,73 @@ fn 后台启动和停止同步到列表和详情() {
             .contains("运行中")
     );
 }
+mod common;
+#[test]
+fn 命令行改设置和新建软件() {
+    // 场景：命令行新建软件，写入设置后关闭开关并查看设置
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(aineo(root, &["new", "刷题助手"]).status.success());
+    common::add_toggle(&root.join("apps/shuatizhushou"));
+    assert!(
+        aineo(root, &["set", "shuatizhushou", "enabled", "true"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        json_output(root, &["settings", "shuatizhushou", "--json"])["toggles"][0]["state"],
+        "on"
+    );
+    assert!(
+        aineo(root, &["toggle", "shuatizhushou", "switch", "off"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        json_output(root, &["settings", "shuatizhushou", "--json"])["configs"][0]["settings"][0]["value"],
+        false
+    );
+}
+#[test]
+fn 命令行写原文并按备份名还原() {
+    // 场景：设置偏好、写配置原文并还原，guide 和新建软件内的规范相同
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(aineo(root, &["new", "sample"]).status.success());
+    let dir = root.join("apps/sample");
+    common::add_toggle(&dir);
+    assert_eq!(
+        aineo(root, &["guide"]).stdout,
+        fs::read(dir.join("AINEO.md")).unwrap()
+    );
+    assert!(
+        aineo(root, &["prefs", "--backup-keep", "3"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        String::from_utf8(aineo(root, &["prefs"]).stdout)
+            .unwrap()
+            .trim(),
+        "backup_keep = 3"
+    );
+    let src = root.join("input.json");
+    for text in ["{}", "[]"] {
+        fs::write(&src, text).unwrap();
+        assert!(
+            aineo(
+                root,
+                &["config", "sample", "ui", "--write", src.to_str().unwrap()]
+            )
+            .status
+            .success()
+        );
+    }
+    let name = String::from_utf8(aineo(root, &["backups", "sample", "ui"]).stdout).unwrap();
+    assert!(
+        aineo(root, &["restore", "sample", "ui", name.trim()])
+            .status
+            .success()
+    );
+    assert_eq!(aineo(root, &["config", "sample", "ui"]).stdout, b"{}");
+}
