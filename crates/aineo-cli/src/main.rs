@@ -19,6 +19,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 通过标准输入输出运行 MCP Server
+    Mcp,
     /// 从 GitHub 安装软件
     Install {
         /// owner/name 或 GitHub 仓库地址
@@ -114,6 +116,7 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Mcp => tokio::runtime::Runtime::new()?.block_on(aineo_mcp::serve(home))?,
         Command::Install {
             repo,
             id,

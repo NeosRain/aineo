@@ -1,0 +1,311 @@
+use aineo_core::{home::Home, launch};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+struct Client {
+    tmp: TempDir,
+    child: Child,
+    output: BufReader<ChildStdout>,
+    next_id: u32,
+}
+
+impl Client {
+    fn connect() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aineo"))
+            .arg("mcp")
+            .env("AINEO_HOME", tmp.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut client = Self {
+            tmp,
+            child,
+            output,
+            next_id: 1,
+        };
+        let info = client.request(
+            "initialize",
+            json!({
+                "protocolVersion":"2025-06-18","capabilities":{},
+                "clientInfo":{"name":"test-agent","version":"1"}
+            }),
+        );
+        assert_eq!(info["serverInfo"]["name"], "aineo");
+        assert!(有中文(&info["instructions"]));
+        client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        client
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        let mut line = String::new();
+        assert_ne!(
+            self.output.read_line(&mut line).unwrap(),
+            0,
+            "{method} 未收到响应"
+        );
+        let mut response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], id, "{response}");
+        assert!(response.get("error").is_none(), "{response}");
+        response["result"].take()
+    }
+
+    fn call(&mut self, name: &str, arguments: Value) -> Value {
+        self.request("tools/call", json!({"name":name,"arguments":arguments}))
+    }
+
+    fn ok(&mut self, name: &str, arguments: Value) -> Value {
+        let result = self.call(name, arguments);
+        assert_ne!(result["isError"], true, "{result}");
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let status = self.child.wait().unwrap();
+        let home = Home::new(self.tmp.path());
+        if home.apps_dir().join("demo/logs/run.json").exists()
+            && let Err(error) = launch::stop(&home, "demo")
+        {
+            // 沙箱可能禁止 taskkill。测试程序会自行退出，等它释放临时目录。
+            eprintln!("停止测试软件失败，等待自行退出：{error}");
+            loop {
+                match launch::try_status(&home, "demo") {
+                    Ok(launch::RunState::Stopped) => break,
+                    Ok(launch::RunState::Running { .. }) => {
+                        thread::sleep(Duration::from_millis(100))
+                    }
+                    Err(error) => {
+                        eprintln!("无法确认测试软件退出：{error}");
+                        break;
+                    }
+                }
+            }
+        }
+        if !thread::panicking() {
+            assert!(status.success(), "{status}");
+        }
+    }
+}
+
+fn 有中文(value: &Value) -> bool {
+    value
+        .as_str()
+        .unwrap()
+        .chars()
+        .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+}
+
+#[test]
+fn 列出全部工具() {
+    // 场景：Agent 完成握手，列出全部工具，应有十个中文描述和对应的操作提示
+    let mut client = Client::connect();
+    let list = client.request("tools/list", json!({}));
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 10);
+    for name in [
+        "list_apps",
+        "get_app",
+        "launch_app",
+        "stop_app",
+        "read_logs",
+        "register_app",
+        "install_app",
+        "update_app",
+        "uninstall_app",
+        "recent_activity",
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert!(有中文(&tool["description"]));
+        assert_eq!(tool["inputSchema"]["type"], "object");
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"] == true,
+            matches!(
+                name,
+                "list_apps" | "get_app" | "read_logs" | "recent_activity"
+            )
+        );
+        if name == "uninstall_app" {
+            assert_eq!(tool["annotations"]["destructiveHint"], true);
+        }
+    }
+}
+
+#[test]
+fn 列出软件() {
+    // 场景：有带标签的软件和坏清单，查询列表，应返回未运行的软件摘要并单列错误
+    let mut client = Client::connect();
+    let apps = client.tmp.path().join("apps");
+    fs::create_dir_all(apps.join("web")).unwrap();
+    fs::write(
+        apps.join("web/aineo.toml"),
+        r#"
+id = "web"
+name = "网页"
+version = "1.0"
+description = "示例"
+tags = ["开发","网站"]
+[run]
+program = "npm"
+cwd = "app"
+[source]
+kind = "copy"
+"#,
+    )
+    .unwrap();
+    fs::create_dir(apps.join("bad")).unwrap();
+    fs::write(apps.join("bad/aineo.toml"), "[").unwrap();
+    let list = client.ok("list_apps", json!({}));
+    assert_eq!(
+        list["apps"],
+        json!([{"id":"web","name":"网页","version":"1.0",
+        "description":"示例","tags":["开发","网站"],"source":"copy","cwd":"app","running":false}])
+    );
+    assert_eq!(list["errors"][0]["folder"], "bad");
+}
+
+#[test]
+fn 登记软件并留下动态() {
+    // 场景：Agent 登记文件夹，再查列表和动态，应看到软件和带客户端名的成功记录
+    let mut client = Client::connect();
+    let src = client.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("demo.exe"), []).unwrap();
+    client.ok("register_app", json!({"path":src}));
+    assert_eq!(client.ok("list_apps", json!({}))["apps"][0]["id"], "demo");
+    let records = client.ok("recent_activity", json!({}));
+    assert_eq!(records.as_array().unwrap().len(), 1);
+    assert_eq!(records[0]["actor"], "mcp:test-agent");
+    assert_eq!(records[0]["app"], "demo");
+    assert_eq!(records[0]["action"], "register_app");
+    assert_eq!(records[0]["ok"], true);
+    assert!(records[0]["time"].as_u64().unwrap() > 0);
+    assert!(!records[0]["detail"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn 启动读日志再停止() {
+    // 场景：后台启动有输出的软件，读取日志再停止，详情应先运行后停止且保留输出
+    let mut client = Client::connect();
+    let src = client.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    #[cfg(windows)]
+    let entry =
+        "powershell.exe -NoProfile -NonInteractive -Command 'Write-Output ready; Start-Sleep 15'";
+    #[cfg(not(windows))]
+    let entry = "sh -c 'echo ready; exec sleep 15'";
+    client.ok("register_app", json!({"path":src,"entry":entry}));
+    client.ok("launch_app", json!({"id":"demo"}));
+    let start = Instant::now();
+    loop {
+        let lines = client.ok("read_logs", json!({"id":"demo","lines":1}));
+        if lines == json!(["ready"]) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8), "{lines}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let info = client.ok("get_app", json!({"id":"demo"}));
+    assert_eq!(info["running"], true);
+    assert_eq!(info["logs"], json!(["ready"]));
+    assert_eq!(info["source"]["kind"], "local");
+    client.ok("stop_app", json!({"id":"demo"}));
+    assert_eq!(client.ok("get_app", json!({"id":"demo"}))["running"], false);
+    let records = client.ok("recent_activity", json!({"limit":2}));
+    assert_eq!(records.as_array().unwrap().len(), 2);
+    assert_eq!(records[0]["action"], "stop_app");
+    assert_eq!(records[1]["action"], "launch_app");
+}
+
+#[test]
+fn 操作失败返回工具错误且服务不中断() {
+    // 场景：启动不存在的软件，应返回中文工具错误，仍能查询失败动态
+    let mut client = Client::connect();
+    let result = client.call("launch_app", json!({"id":"absent"}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["content"][0]["text"], "没有这个软件：absent");
+    let records = client.ok("recent_activity", json!({}));
+    assert_eq!(records[0]["ok"], false);
+    assert_eq!(records[0]["app"], "absent");
+    assert_eq!(records[0]["detail"], "没有这个软件：absent");
+    assert_eq!(client.ok("list_apps", json!({}))["apps"], json!([]));
+}
+
+#[test]
+fn 安装更新失败和卸载成功都留下动态() {
+    // 场景：仓库名无效、本地软件不支持更新、卸载成功，三次操作均应记录结果
+    let mut client = Client::connect();
+    let src = client.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    client.ok(
+        "register_app",
+        json!({"path":src, "id":"demo", "entry":"demo.exe", "copy":true}),
+    );
+    let install = client.call("install_app", json!({"repo":"invalid","id":"other"}));
+    assert_eq!(install["isError"], true);
+    assert!(
+        install["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("GitHub 仓库格式")
+    );
+    let update = client.call("update_app", json!({"id":"demo"}));
+    assert_eq!(update["isError"], true);
+    assert!(
+        update["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("拷贝登记")
+    );
+    client.ok("uninstall_app", json!({"id":"demo"}));
+    assert_eq!(client.ok("list_apps", json!({}))["apps"], json!([]));
+    let records = client.ok("recent_activity", json!({"limit":3}));
+    assert_eq!(records[0]["action"], "uninstall_app");
+    assert_eq!(records[0]["ok"], true);
+    assert_eq!(records[1]["action"], "update_app");
+    assert_eq!(records[1]["ok"], false);
+    assert_eq!(records[2]["action"], "install_app");
+    assert_eq!(records[2]["app"], "other");
+    assert_eq!(records[2]["ok"], false);
+}
+
+#[test]
+fn 日志按行数限制读取() {
+    // 场景：日志超过两千行，详情、默认查询和超限查询应分别保留末尾 20、100、2000 行
+    let mut client = Client::connect();
+    let src = client.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    client.ok("register_app", json!({"path":src, "entry":"demo.exe"}));
+    let logs = client.tmp.path().join("apps/demo/logs");
+    fs::create_dir(&logs).unwrap();
+    fs::write(
+        logs.join("latest.log"),
+        format!("{}end\n", "line\n".repeat(2000)),
+    )
+    .unwrap();
+    let info = client.ok("get_app", json!({"id":"demo"}));
+    assert_eq!(info["logs"].as_array().unwrap().len(), 20);
+    let lines = client.ok("read_logs", json!({"id":"demo"}));
+    assert_eq!(lines.as_array().unwrap().len(), 100);
+    let lines = client.ok("read_logs", json!({"id":"demo","lines":3000}));
+    assert_eq!(lines.as_array().unwrap().len(), 2000);
+    assert_eq!(lines[1999], "end");
+}
