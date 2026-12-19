@@ -495,3 +495,36 @@ fn 根目录超长仍不能在来源内登记() {
     assert!(error.to_string().contains("根目录不能位于原文件夹"));
     assert!(!home.apps_dir().exists());
 }
+
+#[test]
+fn 改分类保留清单其余内容() {
+    // 场景：更换主分类，保留行内注释、标签和其余段
+    let (_tmp, h, _) = setup();
+    let raw = format!("# 保留\ncategory  =  \"AI\" # 注释\ntags=['x']\n{VALID}");
+    manifest(&h, "demo", &raw);
+    set_category(&h, "demo", Some("开发".into())).unwrap();
+    assert_eq!(
+        fs::read_to_string(h.apps_dir().join("demo/aineo.toml")).unwrap(),
+        raw.replace("AI", "开发")
+    );
+}
+#[test]
+fn 分类必须在名单里() {
+    // 场景：软件设置名单之外的主分类，拒绝修改
+    let (_tmp, h, _) = setup();
+    manifest(&h, "demo", VALID);
+    assert!(set_category(&h, "demo", Some("未知".into())).is_err());
+}
+
+#[test]
+fn 清空分类保留前置注释与换行() {
+    // 场景：清空分类时保留独立注释和其他行的换行格式
+    let (_tmp, h, _) = setup();
+    let raw = format!("# 备注\r\ncategory = '开发'\r\n{VALID}");
+    manifest(&h, "demo", &raw);
+    set_category(&h, "demo", None).unwrap();
+    assert_eq!(
+        fs::read_to_string(h.apps_dir().join("demo/aineo.toml")).unwrap(),
+        format!("# 备注\r\n{VALID}")
+    );
+}

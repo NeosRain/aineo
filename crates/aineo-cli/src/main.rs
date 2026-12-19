@@ -23,6 +23,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 设置或清空软件的主分类
+    Category {
+        id: String,
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        category: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
+    /// 添加或删除标签
+    Tag {
+        id: String,
+        #[arg(long, required_unless_present = "remove")]
+        add: Vec<String>,
+        #[arg(long)]
+        remove: Vec<String>,
+    },
+    /// 查看或编辑主分类名单
+    Categories {
+        #[arg(long)]
+        add: Option<String>,
+        #[arg(long)]
+        remove: Option<String>,
+        #[arg(long, num_args = 2)]
+        rename: Vec<String>,
+    },
     /// 查看配置文件、设置项、开关和操作
     Settings {
         id: String,
@@ -166,6 +191,35 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Category { id, category, .. } => registry::set_category(&home, &id, category)?,
+        Command::Tag { id, add, remove } => {
+            let mut tags = registry::info(&home, &id)?.manifest.tags;
+            for name in add {
+                if !tags.contains(&name) {
+                    tags.push(name);
+                }
+            }
+            tags.retain(|name| !remove.contains(name));
+            registry::set_tags(&home, &id, tags)?;
+        }
+        Command::Categories {
+            add,
+            remove,
+            rename,
+        } => {
+            if let Some(n) = add {
+                prefs::add_category(&home, &n)?;
+            }
+            if let Some(n) = remove {
+                prefs::remove_category(&home, &n)?;
+            }
+            if let [old, new] = rename.as_slice() {
+                prefs::rename_category(&home, old, new)?;
+            }
+            for n in prefs::load(&home)?.categories {
+                println!("{n}");
+            }
+        }
         Command::Settings { id, json } => {
             let view = settings::describe(&home, &id)?;
             if json {
@@ -316,17 +370,31 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 };
                 if json {
-                    apps.push(json!({
-                        "id": m.id, "name": m.name, "version": m.version,
-                        "source": m.source.kind(), "cwd": m.run.cwd,
-                        "running": state.is_running(), "external": state.is_external()
-                    }));
+                    let mut row = json!({
+                                           "id": m.id, "name": m.name, "version": m.version,
+                                           "source": m.source.kind(), "cwd": m.run.cwd,
+                                           "running": state.is_running(), "external": state.is_external()
+                    });
+                    if let Some(n) = m.category {
+                        row["category"] = json!(n);
+                    }
+                    if let Some(url) = m.homepage {
+                        row["homepage"] = json!(url);
+                    }
+                    apps.push(row);
                 } else {
                     let label = if state.is_running() {
                         "  运行中"
                     } else {
                         ""
                     };
+                    let mut label = label.to_owned();
+                    if let Some(n) = m.category {
+                        label.push_str(&format!("  {n}"));
+                    }
+                    if let Some(url) = m.homepage {
+                        label.push_str(&format!("  {url}"));
+                    }
                     println!(
                         "{}  {}  {}  {}{label}",
                         m.id,
@@ -355,6 +423,15 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 println!("{}  {}  {}  {}", m.id, m.name, m.version, m.source.kind());
                 println!("说明：{}", m.description);
+                if let Some(n) = m.category {
+                    println!("分类：{n}");
+                }
+                if let Some(url) = m.homepage {
+                    println!("主页：{url}");
+                }
+                if !m.tags.is_empty() {
+                    println!("标签：{}", m.tags.join("、"));
+                }
                 println!(
                     "程序：{}\n参数：{:?}\n工作目录：{}",
                     m.run.program,

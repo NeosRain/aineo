@@ -6,7 +6,7 @@ import {
   Code16Regular, Dismiss20Regular, Folder16Regular, MoreHorizontal20Regular,
   Play16Regular, Stop16Regular,
 } from "@fluentui/react-icons";
-import { iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
+import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
@@ -49,7 +49,8 @@ function Logs({ text }: { text: string }) {
   }}>{text || t("noLogs")}</pre>;
 }
 
-export function Detail({ id, close, busy, act, running, revision, notify }: {
+export function Detail({ categories, changed, id, close, busy, act, running, revision, notify }: {
+  categories: string[]; changed: () => void;
   id: string; close: () => void; busy: boolean; act: Action;
   running?: boolean; revision: number; notify: (message: string) => void;
 }) {
@@ -78,6 +79,19 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
     invoke("open_location", { id, source }).catch(e => notify(String(e)));
   }
 
+  const [saving, setSaving] = useState(false);
+  const [tag, setTag] = useState("");
+  async function update(fields: { category: string | null } | { tags: string[] }) {
+    setSaving(true);
+    try {
+      await invoke("tags" in fields ? "set_tags" : "set_category", { id, ...fields });
+      setApp(current => current && { ...current, ...fields });
+      if ("tags" in fields) setTag("");
+      changed();
+    } catch (e) { notify(String(e)); }
+    finally { setSaving(false); }
+  }
+  const homepage = homepageLabel(app?.homepage);
   const local = app?.source === "local";
   const copy = app?.source === "copy";
   const location = app && "Folder" in app.source_location ? app.source_location.Folder : app?.dir;
@@ -94,6 +108,12 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
         <RunButton full app={app} act={act} busy={busy}/>
         <button onClick={() => open(false)}><Folder16Regular/>{t("folder")}</button>
         <button onClick={() => open(true)}><Code16Regular/>{t("code")}</button>
+        {homepage && <button title={app.homepage ?? undefined}
+          onClick={() => invoke("open_homepage", { id }).catch(e => notify(String(e)))}>
+          {homepage === "GitHub" && <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.39v-1.49c-2.23.49-2.7-.95-2.7-.95-.36-.93-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07C4.79 11.33 2.92 10.64 2.92 7.57c0-.87.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.28.83 2.15 0 3.08-1.88 3.76-3.66 3.96.29.25.54.74.54 1.49v2.18c0 .22.15.46.55.39A8 8 0 0 0 8 0Z"/>
+          </svg>}{homepage}
+        </button>}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <button {...iconButtonProps("more")} disabled={busy}><MoreHorizontal20Regular/></button>
@@ -109,7 +129,25 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
         <dt>{t("source")}</dt><dd>{local ? t("localInfo") : copy ? t("copyInfo") : sourceLabel(app.source)}</dd>
         <dt>{t("location")}</dt><dd>{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}</dd>
         <dt>{t("entry")}</dt><dd title={app.cwd}>{[app.program, ...app.args].join(" ")}</dd>
-        <dt>{t("tags")}</dt><dd>{app.tags.join(" · ") || t("uncategorized")}</dd>
+        <dt>{t("category")}</dt><dd>
+          <select aria-label={t("category")} disabled={busy || saving} value={app.category ?? ""}
+            onChange={e => update({ category: e.target.value || null })}>
+            <option value="">{t("noCategory")}</option>
+            {app.category && !categories.includes(app.category) && <option disabled>{app.category}</option>}
+            {categories.map(name => <option key={name}>{name}</option>)}
+          </select>
+        </dd>
+        <dt>{t("tags")}</dt><dd className="metadata">
+          {app.tags.map((name, i) => <button key={i} disabled={busy || saving}
+            aria-label={t("deleteTag") + name}
+            onClick={() => update({ tags: app.tags.filter((_, j) => i !== j) })}>{name} ×</button>)}
+          <input aria-label={t("addTag")} placeholder={t("addTag")} disabled={busy || saving}
+            value={tag} onChange={e => setTag(e.target.value)} onKeyDown={e => {
+              const name = tag.trim();
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && name && !app.tags.includes(name))
+                void update({ tags: [...app.tags, name] });
+            }}/>
+        </dd>
       </dl>
       <Suspense fallback={null}>
         <SoftwareSettings id={id} busy={busy} revision={revision} running={app.running}

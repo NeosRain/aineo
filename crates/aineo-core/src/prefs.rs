@@ -13,6 +13,7 @@ use toml_edit::DocumentMut;
 #[derive(Debug, serde::Serialize)]
 pub struct Prefs {
     pub backup_keep: usize,
+    pub categories: Vec<String>,
 }
 
 fn document(home: &Home) -> Result<(PathBuf, DocumentMut)> {
@@ -31,9 +32,25 @@ fn document(home: &Home) -> Result<(PathBuf, DocumentMut)> {
     };
     Ok((path, doc))
 }
+fn defaults() -> Vec<String> {
+    ["AI", "硬件", "系统工具", "媒体", "开发", "其他"]
+        .map(String::from)
+        .into()
+}
+fn validate(path: &Path, names: &[String]) -> Result<()> {
+    for (i, n) in names.iter().enumerate() {
+        if n.trim().is_empty() || names[..i].contains(n) {
+            return Err(invalid(path, format!("分类「{n}」为空或重复")));
+        }
+    }
+    Ok(())
+}
 pub fn load(home: &Home) -> Result<Prefs> {
     if !home.root.try_exists().map_err(io_error(&home.root))? {
-        return Ok(Prefs { backup_keep: 10 });
+        return Ok(Prefs {
+            backup_keep: 10,
+            categories: defaults(),
+        });
     }
     let (path, doc) = document(home)?;
     let backup_keep = match doc.get("backup_keep") {
@@ -44,7 +61,18 @@ pub fn load(home: &Home) -> Result<Prefs> {
             .filter(|n| *n > 0)
             .ok_or_else(|| invalid(&path, "备份份数必须为正整数"))?,
     };
-    Ok(Prefs { backup_keep })
+    let categories = match doc.get("categories") {
+        None => defaults(),
+        Some(v) => v
+            .as_array()
+            .and_then(|a| a.iter().map(|v| v.as_str().map(String::from)).collect())
+            .ok_or_else(|| invalid(&path, "分类名单必须是字符串数组"))?,
+    };
+    validate(&path, &categories)?;
+    Ok(Prefs {
+        backup_keep,
+        categories,
+    })
 }
 pub fn set_backup_keep(home: &Home, backup_keep: usize) -> Result<Prefs> {
     fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
@@ -55,7 +83,77 @@ pub fn set_backup_keep(home: &Home, backup_keep: usize) -> Result<Prefs> {
         .ok_or_else(|| invalid(&path, "备份份数必须为正整数"))?;
     doc["backup_keep"] = toml_edit::value(n);
     atomic_write(&path, &doc.to_string())?;
-    Ok(Prefs { backup_keep })
+    load(home)
+}
+
+fn save(home: &Home, names: Vec<String>) -> Result<Prefs> {
+    fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
+    let (path, mut doc) = document(home)?;
+    validate(&path, &names)?;
+    doc["categories"] = toml_edit::value(names.into_iter().collect::<toml_edit::Array>());
+    atomic_write(&path, &doc.to_string())?;
+    load(home)
+}
+pub fn add_category(home: &Home, name: &str) -> Result<Prefs> {
+    let mut names = load(home)?.categories;
+    names.push(name.into());
+    save(home, names)
+}
+fn index(home: &Home, names: &[String], name: &str) -> Result<usize> {
+    names.iter().position(|n| n == name).ok_or_else(|| {
+        invalid(
+            &home.root.join("settings.toml"),
+            format!("分类「{name}」不存在"),
+        )
+    })
+}
+pub fn move_category(home: &Home, name: &str, to: usize) -> Result<Prefs> {
+    let mut names = load(home)?.categories;
+    let from = index(home, &names, name)?;
+    if to >= names.len() {
+        return Err(invalid(&home.root.join("settings.toml"), "分类位置越界"));
+    }
+    let item = names.remove(from);
+    names.insert(to, item);
+    save(home, names)
+}
+pub fn rename_category(home: &Home, name: &str, new: &str) -> Result<Prefs> {
+    change_category(home, name, Some(new))
+}
+pub fn remove_category(home: &Home, name: &str) -> Result<Prefs> {
+    change_category(home, name, None)
+}
+fn change_category(home: &Home, name: &str, new: Option<&str>) -> Result<Prefs> {
+    use crate::registry;
+    let mut names = load(home)?.categories;
+    let i = index(home, &names, name)?;
+    if let Some(new) = new {
+        names[i] = new.into();
+    } else {
+        names.remove(i);
+    }
+    let prefs = save(home, names)?;
+    let scan = registry::scan(home);
+    let mut failures: Vec<_> = scan
+        .errors
+        .into_iter()
+        .map(|e| format!("{}：{}", e.folder, e.reason))
+        .collect();
+    for app in scan.apps {
+        let m = app.manifest;
+        if m.category.as_deref() == Some(name)
+            && let Err(e) = registry::set_category(home, &m.id, new.map(String::from))
+        {
+            failures.push(format!("{}：{e}", m.id));
+        }
+    }
+    if !failures.is_empty() {
+        return Err(invalid(
+            &home.apps_dir(),
+            format!("名单已保存，部分软件未同步：{}", failures.join("；")),
+        ));
+    }
+    Ok(prefs)
 }
 
 pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
@@ -80,6 +178,49 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 移动分类保留其他偏好() {
+        // 场景：新增分类后移到首位，拒绝重复名称，保留备份份数
+        let tmp = tempfile::tempdir().unwrap();
+        let h = Home::new(tmp.path());
+        set_backup_keep(&h, 3).unwrap();
+        add_category(&h, "绘图").unwrap();
+        assert!(add_category(&h, "绘图").is_err());
+        move_category(&h, "绘图", 0).unwrap();
+        let p = load(&h).unwrap();
+        assert_eq!(p.backup_keep, 3);
+        assert_eq!(
+            p.categories,
+            ["绘图", "AI", "硬件", "系统工具", "媒体", "开发", "其他"]
+        );
+    }
+    #[test]
+    fn 默认分类名单() {
+        // 场景：没有偏好文件时按顺序提供六个主分类
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load(&Home::new(tmp.path())).unwrap().categories,
+            ["AI", "硬件", "系统工具", "媒体", "开发", "其他"]
+        );
+    }
+    #[test]
+    fn 分类改名删除同步到软件() {
+        // 场景：主分类改名再删除，软件先改名后清空
+        use crate::registry;
+        let (_tmp, h, _) = crate::fixtures::app("");
+        registry::set_category(&h, "demo", Some("开发".into())).unwrap();
+        rename_category(&h, "开发", "编程").unwrap();
+        assert_eq!(
+            registry::info(&h, "demo")
+                .unwrap()
+                .manifest
+                .category
+                .as_deref(),
+            Some("编程")
+        );
+        remove_category(&h, "编程").unwrap();
+        assert_eq!(registry::info(&h, "demo").unwrap().manifest.category, None);
+    }
     #[test]
     fn 没有偏好文件时默认保留10份() {
         // 场景：新根目录没有偏好文件，默认保留十份

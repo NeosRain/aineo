@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  filterApps, groupByTags, iconColor, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, statusLabel,
+  groupByCategory, homepageLabel, filterApps, groupByTags, iconColor, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, statusLabel,
   type AppView,
 } from "./apps";
 
@@ -79,4 +79,21 @@ it("来源显示为中文标签", () => {
   expect(sourceLabel("copy")).toBe("拷贝");
   expect(sourceLabel("github-release")).toBe("GitHub");
   expect(sourceLabel("git")).toBe("Git");
+});
+
+it("主分类按名单排序且未分类最后", () => {
+  // 场景：主分类顺序独立于标签，搜索可匹配两者
+  const dev = { ...app, category: "开发" };
+  const ai = { ...app, category: "AI" };
+  expect(groupByCategory([app, dev, ai], ["AI", "开发"])).toEqual([
+    {tag:"AI", apps:[ai]}, {tag:"开发", apps:[dev]}, {tag:"未分类", apps:[app]},
+  ]);
+  expect(groupByTags([dev])).toEqual([{tag:"Voice", apps:[dev]}]);
+  for (const q of ["开发","voice"]) expect(filterApps([dev], q)).toEqual([dev]);
+});
+it("主页按钮识别域名", () => {
+  // 场景：仅 GitHub 主站显示 GitHub，无主页时隐藏
+  expect(homepageLabel("https://github.com/org/demo")).toBe("GitHub");
+  expect(homepageLabel("http://github.com.example.org")).toBe("主页");
+  expect(homepageLabel()).toBeNull();
 });

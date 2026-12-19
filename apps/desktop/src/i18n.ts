@@ -1,5 +1,8 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  category:"分类", grouping:"分组方式", byCategory:"按分类", byTags:"按标签", noCategory:"不分类",
+  newCategory:"新分类", renameCategory:"改名", deleteCategory:"删除", up:"上移", down:"下移",
+  addCategory:"添加分类", addTag:"输入标签，回车添加", deleteTag:"删除标签", homepage:"主页",
   uncategorized: "未分类",
   local: "本地",
   copy: "拷贝",

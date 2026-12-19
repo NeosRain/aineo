@@ -7,6 +7,7 @@
 | 段 | 字段与约定 |
 |---|---|
 | 顶层 | `id` 等于软件文件夹名，`name` 为显示名。各新段的 ID 互不重复，用 1–64 位小写字母、数字、连字符。设置项、开关和操作都有 `label`，可加 `help`。 |
+| 顶层可选字段 | `category` 填一个主分类，`tags` 填字符串数组，`homepage` 只填 HTTP 或 HTTPS 网址。用 `aineo categories` 查看名单，用户修改后保留用户选择。 |
 | `[run]`、`[source]` | `program` 相对 `cwd` 或由 PATH 查找，`args` 逐项传参。自带本体用 `kind="copy"` 和 `cwd="app"`，原地登记用 `local` 和绝对路径。 |
 | `[[config]]` | `path` 相对软件文件夹或为绝对路径。可用 `{dir}`、`{app}`、`%APPDATA%`、`%LOCALAPPDATA%`、`%USERPROFILE%`、`%PROGRAMDATA%`。按扩展名推断 `format`（json、toml、ini）。`apply` 默认 restart，支持 hot。只写这一段即可编辑原文。 |
 | `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML 用点分路径，如 `items.0.name`。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。 |
@@ -18,6 +19,8 @@
 ```toml
 id = "tabletcam"
 name = "平板摄像头"
+category = "硬件"
+tags = ["视频", "摄像头"]
 [run]
 program = "C:/Program Files/TabletCam/tabletcam.exe"
 cwd = "C:/Program Files/TabletCam"
