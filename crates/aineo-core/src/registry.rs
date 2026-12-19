@@ -1,6 +1,6 @@
 use crate::{
     home::Home,
-    id::{is_valid_id, slugify},
+    id::{is_valid_id, registration_id},
     manifest::{Manifest, Run, Source},
 };
 use std::{
@@ -265,35 +265,85 @@ fn write_app(dir: &Path, src: &Path, copy: bool, text: &str) -> Result<()> {
         .map_err(io_error(&file))
 }
 
-pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<App> {
-    let src = path.canonicalize().map_err(io_error(path))?;
-    if !src.metadata().map_err(io_error(&src))?.is_dir() {
-        return Err(invalid(path, "请指定软件所在的文件夹"));
-    }
-    let name = src
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| invalid(path, "无法读取软件文件夹名"))?;
-    let id = options.id.unwrap_or_else(|| slugify(name));
-    if !is_valid_id(&id) {
+fn is_build_dir(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "dist", "bin", "build", "out", "output", "release", "debug", "publish", "target", "x64",
+        "x86", "win64", "win-x64", "portable", "app",
+    ];
+    NAMES.iter().any(|dir| name.eq_ignore_ascii_case(dir))
+}
+
+const OCCUPIED: &str = "软件 ID 已存在，请用 --id 指定其他 ID";
+
+fn check_registration_id(home: &Home, path: &Path, id: &str) -> Result<()> {
+    if !is_valid_id(id) {
         return Err(invalid(
             path,
             format!("软件 ID「{id}」不合法，请用 --id 指定 1–64 位小写字母、数字或连字符"),
         ));
     }
-    const OCCUPIED: &str = "软件 ID 已存在，请用 --id 指定其他 ID";
+
     if let Some(apps) = apps_dir(home)? {
-        let dir = apps.join(&id);
+        let dir = apps.join(id);
         if optional(&dir, dir.symlink_metadata())?.is_some() {
             return Err(invalid(&dir, OCCUPIED));
         }
     }
-    let (program, args) = resolve_entry(&src, options.entry.as_deref())?;
+    Ok(())
+}
+
+pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<App> {
+    let src = path.canonicalize().map_err(io_error(path))?;
+    if !src.metadata().map_err(io_error(&src))?.is_dir() {
+        return Err(invalid(path, "请指定软件所在的文件夹"));
+    }
+    let folder = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid(path, "无法读取软件文件夹名"))?;
+    // 已知 ID 时先检查占用，避免入口错误掩盖冲突。
+    if let Some(id) = &options.id {
+        check_registration_id(home, path, id)?;
+    }
+    let build_dir = is_build_dir(folder);
+    let detected = if build_dir && options.entry.is_none() {
+        Some(detect_program(&src)?)
+    } else {
+        None
+    };
+    let name = if let Some(program) = &detected {
+        Path::new(program)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| invalid(path, format!("无法从入口「{program}」读取软件名")))?
+    } else if build_dir {
+        src.ancestors()
+            .skip(1)
+            .filter_map(|dir| dir.file_name()?.to_str())
+            .find(|name| !is_build_dir(name))
+            .or(options.id.as_deref())
+            .ok_or_else(|| invalid(path, "找不到可用的上级文件夹名，请用 --id 指定软件 ID"))?
+    } else {
+        folder
+    }
+    .to_owned();
+    let id = match options.id {
+        Some(id) => id,
+        None => {
+            let id = registration_id(&name);
+            check_registration_id(home, path, &id)?;
+            id
+        }
+    };
+    let (program, args) = match detected {
+        Some(program) => (program, Vec::new()),
+        None => resolve_entry(&src, options.entry.as_deref())?,
+    };
     let apps = prepare_apps(home, &src)?;
     let dir = apps.join(&id);
     let manifest = Manifest {
         id,
-        name: name.to_owned(),
+        name,
         version: String::new(),
         tags: Vec::new(),
         description: String::new(),
