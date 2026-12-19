@@ -1,5 +1,5 @@
 import { runState } from "./runState";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
 import {
@@ -9,8 +9,10 @@ import {
 import { iconColor, sourceLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 
+const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
+
 type Removal = "uninstall" | "purge";
-export type Action = (app: AppView, action: "launch" | "stop" | "update" | Removal) => void;
+export type Action = (app: AppView, action: "launch" | "stop" | "restart" | "update" | Removal) => void;
 type AppDetail = AppView & {
   dir: string; program: string; args: string[]; cwd: string; logs: string[];
   source_location: { Url: string } | { Folder: string };
@@ -109,6 +111,10 @@ export function Detail({ id, close, busy, act, running, revision, notify }: {
         <dt>{t("entry")}</dt><dd title={app.cwd}>{[app.program, ...app.args].join(" ")}</dd>
         <dt>{t("tags")}</dt><dd>{app.tags.join(" · ") || t("uncategorized")}</dd>
       </dl>
+      <Suspense fallback={null}>
+        <SoftwareSettings id={id} busy={busy} revision={revision} running={app.running}
+          notify={notify} restart={() => act(app, "restart")}/>
+      </Suspense>
       <section><h3>{t("logs")}</h3><Logs text={app.logs.join("\n")}/></section>
       <section><h3>{t("agent")}</h3>{t("soon")}</section>
       {remove && <dialog ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => confirm(undefined)}>
