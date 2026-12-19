@@ -1,5 +1,25 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  uncategorized: "未分类",
+  local: "本地",
+  copy: "拷贝",
+  "github-release": "GitHub",
+  git: "Git",
+  library:"我的软件", discover:"发现", agent:"Agent 动态", settings:"设置",
+  root:"根目录", version:"版本", soon:"即将推出", count:"个", search:"搜索软件",
+  card:"卡片", grid:"宫格", list:"列表", add:"添加软件", close:"关闭", cancel:"取消",
+  folder:"文件夹", code:"源码", more:"更多", running:"运行中", stopped:"未运行",
+  launch:"启动", stop:"停止", update:"更新", uninstall:"卸载", purge:"彻底卸载",
+  source:"来源", location:"位置", entry:"入口", tags:"标签", logs:"运行日志",
+  noLogs:"暂无运行日志", empty:"还没有软件，点击「添加软件」开始。", none:"没有找到匹配的软件",
+  path:"文件夹路径", repo:"GitHub 仓库", localTab:"本地文件夹", id:"软件 ID（可选）",
+  asset:"发布资产（可选）", auto:"留空自动识别", copyHint:"拷贝到 aineo 根目录",
+  skip:"跳过校验（仅在信任来源时选择）", installed:"已添加软件", done:"成功",
+  latest:"已是最新版本", keep:"将删除本体和日志，保留软件配置。",
+  remove:"将删除整个软件文件夹，包括配置和日志。此操作无法撤销。",
+  original:"将删除 aineo 内的登记文件夹及其全部内容。原文件夹不受影响。",
+  confirm:"确认", loading:"正在加载…", required:"请填写文件夹路径或仓库。",
+  repoHint:"owner/name", failure:"操作失败", localInfo:"原地登记", copyInfo:"拷贝登记",
   "app.placeholder": "aineo · 界面开发中",
 } as const;
 

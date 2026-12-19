@@ -1,0 +1,64 @@
+import { expect, it } from "vitest";
+import {
+  filterApps, groupByTags, iconColor, loadViewMode, saveViewMode, sourceLabel,
+  type AppView,
+} from "./apps";
+
+const app: AppView = {
+  id: "studio", name: "Whisper", version: "v1", description: "Audio 字幕",
+  tags: ["Voice"], source: "local", running: false,
+};
+
+it("按标签分组且未分类在最后", () => {
+  // 场景：先读到没标签的软件，分组后未分类仍排在最后
+  const other = { ...app, id: "notes", tags: [] };
+  expect(groupByTags([other, app])).toEqual([
+    { tag: "Voice", apps: [app] }, { tag: "未分类", apps: [other] },
+  ]);
+});
+
+it("多标签软件出现在每个组", () => {
+  // 场景：同一软件有两个标签，每个组都能找到它
+  const multi = { ...app, tags: ["语音", "视频"] };
+  expect(groupByTags([multi])).toEqual([
+    { tag: "语音", apps: [multi] }, { tag: "视频", apps: [multi] },
+  ]);
+});
+
+it("搜索匹配名字ID描述和标签", () => {
+  // 场景：分别搜索名字、ID、描述或标签的片段，大小写不影响结果
+  for (const query of ["whis", "STU", "字幕", "voice", " AUDIO "]) {
+    expect(filterApps([app], query)).toEqual([app]);
+  }
+  expect(filterApps([app], "git")).toEqual([]);
+  expect(filterApps([app], "")).toEqual([app]);
+});
+
+it("视图模式记住上次选择", () => {
+  // 场景：初次打开默认卡片，随后切换视图再打开保留上次选择
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+  expect(loadViewMode(storage)).toBe("card");
+  saveViewMode("grid", storage);
+  expect(loadViewMode(storage)).toBe("grid");
+  saveViewMode("list", storage);
+  expect(loadViewMode(storage)).toBe("list");
+});
+
+it("图标颜色由id固定决定", () => {
+  // 场景：同一 ID 颜色固定，几个不同软件应有不同颜色
+  const color = iconColor("studio");
+  expect(iconColor("studio")).toBe(color);
+  expect(new Set(["studio", "notes", "comfyui"].map(iconColor)).size).toBe(3);
+});
+
+it("来源显示为中文标签", () => {
+  // 场景：四种清单来源在界面上显示对应的简短标签
+  expect(sourceLabel("local")).toBe("本地");
+  expect(sourceLabel("copy")).toBe("拷贝");
+  expect(sourceLabel("github-release")).toBe("GitHub");
+  expect(sourceLabel("git")).toBe("Git");
+});
