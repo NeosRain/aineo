@@ -131,6 +131,7 @@ pub(crate) fn command(id: &str, dir: &Path, run: &Run) -> Result<Command> {
 
 pub fn launch(home: &Home, id: &str, mode: Mode) -> Result<Launched> {
     let app = registry::info(home, id)?;
+    let _migration = crate::migrate::if_present(&app.dir)?;
     let logs = app.dir.join("logs");
     if let Err(error) = fs::create_dir(&logs)
         && error.kind() != io::ErrorKind::AlreadyExists
@@ -279,7 +280,7 @@ pub fn try_status_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<Ru
     })
 }
 
-fn external_process(app: &App, host: &dyn Host) -> Result<Option<(PathBuf, u32, u64)>> {
+pub(crate) fn external_process(app: &App, host: &dyn Host) -> Result<Option<(PathBuf, u32, u64)>> {
     let run = &app.manifest.run;
     let cwd = app.dir.join(&run.cwd);
     if !cwd.try_exists().map_err(io_error(&cwd))? {

@@ -9,6 +9,7 @@ import {
   Grid20Regular, Library20Regular, List20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
 import { AddDialog } from "./AddDialog";
+import { Teardown } from "./Migration";
 import { Detail, Icon, RunButton, Status, type Action } from "./Detail";
 import { filterApps, groupByTags, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
@@ -70,6 +71,7 @@ function Settings({ notify }: { notify: (message: string) => void }) {
     <section><h3>{t("connection")}</h3></section>
     <section><h3>{t("tray")}</h3></section>
     <section><h3>{t("autostart")}</h3></section>
+    <Teardown notify={notify}/>
   </div>;
 }
 
@@ -177,6 +179,7 @@ export function App() {
       </>}
     </main>
     {selected && <Detail key={selected} id={selected} close={() => select("")} act={act}
+      changed={() => refresh(n => n + 1)}
       running={apps.find(app => app.id === selected)?.running} revision={revision}
       busy={!!busy} notify={notify}/>}
     {adding && <AddDialog close={added => {

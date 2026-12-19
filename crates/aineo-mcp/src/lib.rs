@@ -5,7 +5,7 @@ use aineo_core::{
     action, activity, backup, guide,
     home::Home,
     launch::{self, Launched, Mode, RunState},
-    logs, registry, scaffold, settings, toggle,
+    logs, migrate, registry, scaffold, settings, toggle,
 };
 use rmcp::{
     Peer, RoleServer, ServerHandler, ServiceExt,
@@ -216,6 +216,40 @@ impl Server {
 
 #[tool_router]
 impl Server {
+    #[tool(
+        description = "预演原地登记软件的迁移，列出位置、系统改动及限制",
+        annotations(read_only_hint = true)
+    )]
+    async fn plan_migration(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
+        self.read(move |home| Ok(json!(migrate::plan(home, &a.id)?)))
+            .await
+    }
+    #[tool(description = "迁移已关闭的免安装软件，保留原件。需要管理员时请本人在桌面或 CLI 操作")]
+    async fn migrate_app(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<AppId>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(migrate::run_unattended(home, &a.id)?))
+        })
+        .await
+    }
+    #[tool(
+        description = "按迁移记录放回原处并还原系统设置，需要管理员时请本人操作",
+        annotations(destructive_hint = true)
+    )]
+    async fn restore_migration(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<AppId>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            migrate::restore_unattended(home, &a.id)?;
+            Ok(json!({"id":a.id,"restored":true}))
+        })
+        .await
+    }
     #[tool(
         description = "查看软件设置项、配置文件、开关状态与操作。要关掉某个功能，先找开关 ID，再用 set_toggle",
         annotations(read_only_hint = true)

@@ -1,5 +1,15 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  migrate:"迁移到 aineo", migratedFrom:"迁移自", restoreMigration:"还原迁移",
+  removeOld:"删除旧文件夹", removeQuestion:"迁移完成，删除旧文件夹？", retain:"保留旧文件夹",
+  admin:"需要管理员权限，请在系统提示中确认。", noAdmin:"无需管理员权限。",
+  migrating:"正在复制、校验并更新系统设置…", restoring:"正在还原软件和系统设置…",
+  removing:"正在删除旧文件夹…", links:"快捷方式", tasks:"计划任务", components:"系统登记",
+  migrationHint:"将复制整个文件夹。原文件夹会保留到你确认删除。", restoreMigrationHint:"将恢复原清单和系统设置，并移除 aineo 里的本体副本。",
+  teardown:"卸载 aineo", keepAll:"保留软件和配置", restoreAll:"全部放回原处",
+  keepAllHint:"保留软件、自启和配置。退出后可删除 aineo 程序，装回同一目录即可读取。",
+  restoreAllHint:"逐个还原已迁移的软件，恢复快捷方式、自启和系统登记，并在桌面写入还原说明。",
+  stopFirst:"请先关闭软件", noteAt:"还原说明已写入",
   uncategorized: "未分类",
   local: "本地",
   copy: "拷贝",

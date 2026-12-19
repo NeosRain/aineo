@@ -149,6 +149,17 @@ dd { margin: 0; text-align: right; }
 .setting-row .mixed-indicator { background: #fff4ce; border-color: #a86900; color: #865200; }
 .mixed-indicator > svg { transform: translateX(10px); }
 .config-dialog { width: min(720px, 90vw); }
+dialog.migration {
+  width: min(500px, 90vw);
+  max-height: 85vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+.migration-control { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: end; margin-left: 6px; align-items: center; }
+.migration-control button:disabled { pointer-events: none; }
+.migration progress { display: block; width: 100%; margin-block: 12px; }
 .config-dialog textarea {
   margin-top: 12px; width: 100%; height: 48vh; padding: 10px; resize: vertical;
   font: 13px/1.55 Consolas, monospace; border: 1px solid #0003; border-radius: 5px;

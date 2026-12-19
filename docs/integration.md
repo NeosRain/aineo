@@ -2,7 +2,7 @@
 
 一句话适配可以直接告诉 AI「请读 `aineo guide`，给这个软件写清单，列出可改的设置、开关和操作，用 `aineo settings <id> --json` 验证。」
 
-新软件用 `aineo new 刷题助手`，进入 `apps/shuatizhushou/app/` 开发，编辑上一级的 `aineo.toml`。已有软件用 `aineo register <文件夹>`，再给清单追加需要的段。四段均可省略。只声明已核实且用户允许控制的文件和程序，避开凭据。
+新软件用 `aineo new 刷题助手`，进入 `apps/shuatizhushou/app/` 开发，编辑上一级的 `aineo.toml`。已有软件用 `aineo register <文件夹>`，再给清单追加需要的段。扩展段均可省略。只声明已核实且用户允许控制的文件和程序，避开凭据。
 
 | 段 | 字段与约定 |
 |---|---|
@@ -12,6 +12,16 @@
 | `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML 用点分路径，如 `items.0.name`。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。 |
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
+
+## 迁移
+
+顶层可写 `migrate = false` 禁止迁移，放在第一个表头之前。省略时，只有未运行、未列入 Windows 卸载列表的原地登记软件可以迁移。迁移记录和 `migrated_from` 由 aineo 管理，不要手填。
+
+每个需要随软件重新登记的可信 COM 组件写一段 `[[com]]`，`dll` 是软件本体内的相对路径，不能含上级目录。迁移和还原都会请求管理员权限并调用 regsvr32。旧清单可以省略这两个字段。
+
+用 `aineo migrate <id> --dry-run` 核对整个原文件夹、快捷方式和自启项，再执行 `aineo migrate <id>`。确认原件可以删除后才执行 `aineo migrate <id> --remove-old`。用 `aineo restore-migration <id>` 放回原处。原件与副本都有修改时，请先核对并合并数据。
+
+旧文件夹已删除时，还原会把当前本体和其中的配置复制回记录中的原位置。若原位置需要管理员权限，复制、公共快捷方式、最高权限计划任务和组件登记会合并到一次提权中，请本人在桌面或 CLI 确认。若原位置已重新出现同名目录，还原会停止，保留两边的数据。
 
 ## 平板摄像头
 
@@ -24,6 +34,9 @@ cwd = "C:/Program Files/TabletCam"
 [source]
 kind = "local"
 path = "C:/Program Files/TabletCam"
+
+[[com]]
+dll = "tabletcam_vcam.dll"
 
 [[config]]
 id = "ui"

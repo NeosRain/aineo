@@ -6,7 +6,7 @@ use aineo_core::{
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
     manifest::Kind,
-    prefs,
+    migrate, prefs,
     registry::{self, RegisterOptions},
     scaffold, settings, toggle,
 };
@@ -23,6 +23,25 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 迁移免安装软件，确认后另行删除旧文件夹
+    Migrate {
+        id: String,
+        #[arg(long, conflicts_with = "remove_old")]
+        dry_run: bool,
+        #[arg(long)]
+        remove_old: bool,
+    },
+    /// 放回原处并恢复快捷方式、自启和系统登记
+    RestoreMigration { id: String },
+    /// 卸载 aineo，必须选择保留或还原
+    Teardown {
+        #[arg(long, required_unless_present = "restore", conflicts_with = "restore")]
+        keep: bool,
+        #[arg(long)]
+        restore: bool,
+    },
+    #[command(hide = true)]
+    Elevated { file: PathBuf },
     /// 查看配置文件、设置项、开关和操作
     Settings {
         id: String,
@@ -166,6 +185,40 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Migrate {
+            id,
+            dry_run,
+            remove_old,
+        } => {
+            if dry_run {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&migrate::plan(&home, &id)?)?
+                );
+            } else if remove_old {
+                migrate::remove_old(&home, &id)?;
+                println!("已删除「{id}」的旧文件夹");
+            } else {
+                let plan = migrate::run(&home, &id)?;
+                println!(
+                    "「{id}」已迁移至「{}」。确认可以删除旧文件夹「{}」后，运行 aineo migrate {id} --remove-old",
+                    plan.to.display(),
+                    plan.from.display()
+                );
+            }
+        }
+        Command::RestoreMigration { id } => {
+            migrate::restore(&home, &id)?;
+            println!("已还原「{id}」");
+        }
+        Command::Teardown { restore, .. } => {
+            if let Some(path) = migrate::teardown(&home, restore)? {
+                println!("还原说明已写入「{}」", path.display());
+            } else {
+                println!("已保留所有软件和配置，退出后可删除 aineo 程序，装回同一目录即可读取。");
+            }
+        }
+        Command::Elevated { file } => migrate::elevated(&home, &file)?,
         Command::Settings { id, json } => {
             let view = settings::describe(&home, &id)?;
             if json {

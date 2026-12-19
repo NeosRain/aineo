@@ -7,7 +7,7 @@ use aineo_core::{
     action,
     home::{Home, resolve_home},
     install::InstallOptions,
-    prefs,
+    migrate, prefs,
     registry::{self, RegisterOptions},
     settings, toggle,
 };
@@ -38,6 +38,45 @@ async fn list(home: State<'_, Home>) -> Result<api::ListView, String> {
 #[tauri::command]
 async fn detail(home: State<'_, Home>, id: String) -> Result<api::AppDetail, String> {
     blocking(home, move |home| api::detail(home, &id)).await
+}
+
+#[tauri::command]
+async fn plan_migration(
+    home: State<'_, Home>,
+    id: String,
+) -> Result<migrate::MigrationPlan, String> {
+    blocking(home, move |h| {
+        migrate::plan(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn migrate_app(home: State<'_, Home>, id: String) -> Result<migrate::MigrationPlan, String> {
+    blocking(home, move |h| {
+        migrate::run(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn restore_migration(home: State<'_, Home>, id: String) -> Result<(), String> {
+    blocking(home, move |h| {
+        migrate::restore(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn remove_old(home: State<'_, Home>, id: String) -> Result<(), String> {
+    blocking(home, move |h| {
+        migrate::remove_old(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn teardown(home: State<'_, Home>, restore: bool) -> Result<Option<PathBuf>, String> {
+    blocking(home, move |h| {
+        migrate::teardown(h, restore).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -233,11 +272,27 @@ fn open_location(home: State<'_, Home>, id: String, source: bool) -> Result<(), 
 fn main() {
     let exe = env::current_exe().expect("无法获取 aineo 程序路径");
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
+    let mut args = env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("elevated")) {
+        let Some(file) = args.next() else {
+            std::process::exit(1)
+        };
+        if let Err(e) = migrate::elevated(&home, &PathBuf::from(file)) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .manage(home)
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             home_dir,
+            plan_migration,
+            migrate_app,
+            restore_migration,
+            remove_old,
+            teardown,
             open_home,
             app_settings,
             set_setting,
