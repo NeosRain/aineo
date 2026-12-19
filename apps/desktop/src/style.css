@@ -7,13 +7,13 @@ body { margin: 0; }
 }
 .shell { height: 100vh; display: flex; overflow: hidden; background: #e7ecf5aa; }
 .shell * { box-sizing: border-box; }
-.shell :is(button,input) { font: inherit; color: inherit; }
-.shell button {
+.shell :is(button,input):not(:where(.fui-SpinButton *, .fui-Input *, .fui-Dropdown *)) { font: inherit; color: inherit; }
+.shell button:not(:where(.fui-SpinButton *, .fui-Dropdown *)) {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: 32px; padding: 0 12px; border-radius: 5px; cursor: pointer;
   background: #ffffff96; border: 1px solid #0002; white-space: nowrap;
 }
-.shell button:hover { background-color: #0000000a; }
+.shell button:not(:where(.fui-SpinButton *, .fui-Dropdown *)):hover { background-color: #0000000a; }
 .shell button:disabled { opacity: .5; cursor: default; }
 .shell button.primary, .shell button.danger { color: white; background: var(--blue); border: none; }
 .shell button.danger { background: #b42318; }
@@ -123,6 +123,36 @@ dd { margin: 0; text-align: right; }
   font: 12px/1.55 Consolas, monospace; background: #f5f6f8; border-radius: 6px;
   padding: 8px; max-height: 32vh; overflow: auto; white-space: pre-wrap;
 }
+.preferences { max-width: 780px; }
+.preferences dl { align-items: center; gap: 12px; }
+.preferences dd button { margin-left: 8px; }
+.preferences .setting-row {
+  padding: 14px; border: var(--line); background: white; border-radius: 8px;
+}
+.setting-row {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  padding: 7px 0; overflow-wrap: anywhere;
+}
+.setting-row + .setting-row { border-top: var(--line); }
+.setting-label { flex: 1 1 115px; min-width: 0; }
+.setting-help { color: #525966; font-size: 12px; }
+.setting-row .setting-input { width: min(48%, 210px); min-width: 0; }
+.setting-input input { min-width: 0; }
+.setting-row :is(details, [role=alert]) { width: 100%; margin-top: 0; }
+.setting-row summary { color: var(--blue); cursor: pointer; }
+.setting-row button:not(.fui-SpinButton *, .fui-Dropdown *) {
+  max-width: 100%; white-space: normal; height: auto; min-height: 32px;
+}
+.mixed-label { color: #865200; }
+.setting-row .mixed-indicator { background: #fff4ce; border-color: #a86900; color: #865200; }
+.mixed-indicator > svg { transform: translateX(10px); }
+.config-dialog { width: min(720px, 90vw); }
+.config-dialog textarea {
+  margin-top: 12px; width: 100%; height: 48vh; padding: 10px; resize: vertical;
+  font: 13px/1.55 Consolas, monospace; border: 1px solid #0003; border-radius: 5px;
+}
+.backup-list { max-height: 48vh; overflow-y: auto; margin-top: 12px; }
+.backup-list .setting-row { justify-content: space-between; }
 dialog {
   width: 430px; padding: 24px; border: var(--line); border-radius: 10px;
   background: #fafafa; box-shadow: 0 12px 44px #0003; overflow-wrap: anywhere;

@@ -4,9 +4,12 @@
 mod api;
 
 use aineo_core::{
+    action,
     home::{Home, resolve_home},
     install::InstallOptions,
+    prefs,
     registry::{self, RegisterOptions},
+    settings, toggle,
 };
 use api::SourceLocation;
 use std::{env, path::PathBuf};
@@ -95,6 +98,101 @@ async fn uninstall(home: State<'_, Home>, id: String, purge: bool) -> Result<(),
     blocking(home, move |home| api::uninstall(home, &id, purge)).await
 }
 
+#[tauri::command]
+async fn app_settings(home: State<'_, Home>, id: String) -> Result<settings::AppSettings, String> {
+    blocking(home, move |home| api::app_settings(home, &id)).await
+}
+
+#[tauri::command]
+async fn set_setting(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    value: serde_json::Value,
+) -> Result<settings::SetOutcome, String> {
+    blocking(home, move |home| api::set_setting(home, &id, &key, value)).await
+}
+
+#[tauri::command]
+async fn read_config(home: State<'_, Home>, id: String, key: String) -> Result<String, String> {
+    blocking(home, move |home| api::read_config(home, &id, &key)).await
+}
+
+#[tauri::command]
+async fn write_config(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    text: String,
+) -> Result<settings::SetOutcome, String> {
+    blocking(home, move |home| api::write_config(home, &id, &key, &text)).await
+}
+
+#[tauri::command]
+async fn list_backups(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+) -> Result<Vec<api::BackupView>, String> {
+    blocking(home, move |home| api::list_backups(home, &id, &key)).await
+}
+
+#[tauri::command]
+async fn restore_backup(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    name: String,
+) -> Result<settings::SetOutcome, String> {
+    blocking(home, move |home| {
+        api::restore_backup(home, &id, &key, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_toggle(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    on: bool,
+) -> Result<toggle::ToggleView, String> {
+    blocking(home, move |home| api::set_toggle(home, &id, &key, on)).await
+}
+
+#[tauri::command]
+async fn run_action(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+) -> Result<action::ActionOutcome, String> {
+    blocking(home, move |home| api::run_action(home, &id, &key)).await
+}
+
+#[tauri::command]
+async fn get_prefs(home: State<'_, Home>) -> Result<prefs::Prefs, String> {
+    blocking(home, api::get_prefs).await
+}
+
+#[tauri::command]
+async fn set_prefs(home: State<'_, Home>, backup_keep: usize) -> Result<prefs::Prefs, String> {
+    blocking(home, move |home| api::set_prefs(home, backup_keep)).await
+}
+
+#[tauri::command]
+async fn open_home(home: State<'_, Home>) -> Result<(), String> {
+    blocking(home, |home| {
+        let dir = registry::canonicalize(&home.root)
+            .map_err(|e| format!("无法访问根目录「{}」：{e}", home.root.display()))?;
+        if !dir.is_dir() {
+            return Err(format!("根目录不是文件夹：「{}」", dir.display()));
+        }
+        tauri_plugin_opener::open_path(&dir, None::<&str>)
+            .map_err(|e| format!("无法打开根目录「{}」：{e}", dir.display()))
+    })
+    .await
+}
+
 // 从已登记的软件解析目标，前端不能指定任意文件或协议。
 #[tauri::command]
 fn open_location(home: State<'_, Home>, id: String, source: bool) -> Result<(), String> {
@@ -140,6 +238,17 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             home_dir,
+            open_home,
+            app_settings,
+            set_setting,
+            read_config,
+            write_config,
+            list_backups,
+            restore_backup,
+            set_toggle,
+            run_action,
+            get_prefs,
+            set_prefs,
             list,
             detail,
             launch,

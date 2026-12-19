@@ -20,6 +20,15 @@ const zhCN = {
   original:"将删除 aineo 内的登记文件夹及其全部内容。原文件夹不受影响。",
   confirm:"确认", loading:"正在加载…", required:"请填写文件夹路径或仓库。",
   repoHint:"owner/name", failure:"操作失败", localInfo:"原地登记", copyInfo:"拷贝登记",
+  toggles:"开关", mixed:"部分开启", unset:"未设置", invalidNumber:"请输入有效数字。",
+  configs:"配置文件", exists:"已存在", missing:"不存在", editRaw:"编辑原文", save:"保存",
+  backups:"备份", noBackups:"暂无备份", bytes:"字节", restore:"还原",
+  confirmRestore:"确认还原这份备份？", restoreHint:"还原前会自动备份现有配置文件。",
+  restart:"重启", restartPrompt:"此项需要重启才生效，现在重启？", later:"稍后", now:"现在重启",
+  actions:"操作", exitCode:"退出码", output:"查看输出", stdout:"标准输出", stderr:"错误输出",
+  timedOut:"操作超时", backupKeep:"配置备份份数", backupRange:"请输入 1 到 100 的整数。",
+  backupHint:"每个配置文件可保留 1–100 份备份，默认 10 份。", openRoot:"打开根目录",
+  connection:"API 连接", tray:"托盘收纳", autostart:"开机自启",
   "app.placeholder": "aineo · 界面开发中",
 } as const;
 

@@ -1,6 +1,8 @@
 import { runState } from "./runState";
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { SpinButton } from "@fluentui/react-components";
+import { parseValue, validBackupKeep } from "./model/settings";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Add20Regular, Apps20Regular, Bot20Regular, CompassNorthwest20Regular,
@@ -18,16 +20,57 @@ const modes = { card: Apps20Regular, grid: Grid20Regular, list: List20Regular };
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
-function Settings() {
+type Prefs = { backup_keep: number };
+
+function Settings({ notify }: { notify: (message: string) => void }) {
   const [info, setInfo] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [prefs, setPrefs] = useState<Prefs>();
+  const [prefError, setPrefError] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     Promise.all([invoke<string>("home_dir"), getVersion()]).then(setInfo).catch(e => setError(String(e)));
+    invoke<Prefs>("get_prefs").then(setPrefs).catch(e => setPrefError(String(e)));
   }, []);
-  return <><h1>{t("settings")}</h1>
+
+  async function save(input: string) {
+    const backupKeep = parseValue("number", input);
+    if (typeof backupKeep !== "number" || !validBackupKeep(backupKeep)) {
+      setPrefError(t("backupRange"));
+      return;
+    }
+    setPrefError("");
+    if (saving || prefs?.backup_keep === backupKeep) return;
+    setSaving(true);
+    try {
+      setPrefs(await invoke<Prefs>("set_prefs", { backupKeep }));
+    } catch (e) {
+      setPrefError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="preferences"><h1>{t("settings")}</h1>
+    <section><h3>{t("backups")}</h3>
+      <div className="setting-row">
+        <div className="setting-label">{t("backupKeep")}
+          <div className="setting-help">{t("backupHint")}</div>
+        </div>
+        {prefs && <SpinButton aria-label={t("backupKeep")} min={1} max={100} disabled={saving}
+          value={prefs.backup_keep} onChange={(_, data) => save(data.displayValue ?? String(data.value))}/>}
+        {prefError && <div role="alert">{prefError}</div>}
+      </div>
+    </section>
     {error ? <p role="alert">{error}</p> : <dl>
-      <dt>{t("root")}</dt><dd>{info[0]}</dd><dt>{t("version")}</dt><dd>{info[1]}</dd>
-    </dl>}</>;
+      <dt>{t("root")}</dt><dd>{info[0]} <button disabled={!info[0]}
+        onClick={() => invoke("open_home").catch(e => notify(String(e)))}>{t("openRoot")}</button></dd>
+      <dt>{t("version")}</dt><dd>{info[1]}</dd>
+    </dl>}
+    <section><h3>{t("connection")}</h3></section>
+    <section><h3>{t("tray")}</h3></section>
+    <section><h3>{t("autostart")}</h3></section>
+  </div>;
 }
 
 export function App() {
@@ -71,8 +114,9 @@ export function App() {
     const remove = action === "uninstall" || action === "purge";
     setBusy(app.id);
     try {
-      const result = action === "launch" || action === "stop"
-        ? await runState(action, app.id)
+      if (action === "restart") await runState("stop", app.id);
+      const result = action === "launch" || action === "stop" || action === "restart"
+        ? await runState(action === "restart" ? "launch" : action, app.id)
         : await invoke(remove ? "uninstall" : action, { id: app.id, purge: action === "purge" });
       if (remove) select(id => id === app.id ? "" : id);
       notify(app.name + " · " + (result === false ? t("latest") : t(action) + t("done")));
@@ -95,7 +139,7 @@ export function App() {
       </button>;
     })}</nav>
     <main>
-      {page === "settings" ? <Settings/> : page !== "library" ?
+      {page === "settings" ? <Settings notify={notify}/> : page !== "library" ?
         <div className="empty"><PageIcon/><h2>{t(page)}</h2>{t("soon")}</div> : <>
         <header>
           <h1>{t("library")} <small>{apps.length} {t("count")}</small></h1>

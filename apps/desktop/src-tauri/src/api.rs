@@ -1,10 +1,13 @@
 //! 桌面端与核心库之间的视图和操作，独立于窗口状态。
 use aineo_core::{
+    action, backup,
     home::Home,
     install,
     launch::{self, RunState},
     manifest::{Manifest, Source},
+    prefs,
     registry::{self, ScanError},
+    settings, toggle,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -141,6 +144,102 @@ pub fn uninstall(home: &Home, id: &str, purge: bool) -> Result<(), String> {
     registry::uninstall(home, id, purge).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+pub struct BackupView {
+    pub name: String,
+    pub size: u64,
+    pub modified_ms: u128,
+}
+
+pub fn app_settings(home: &Home, id: &str) -> Result<settings::AppSettings, String> {
+    settings::describe(home, id).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn set_setting(
+    home: &Home,
+    id: &str,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<settings::SetOutcome, String> {
+    settings::set(home, id, key, value).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn read_config(home: &Home, id: &str, key: &str) -> Result<String, String> {
+    settings::read_raw(home, id, key).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn write_config(
+    home: &Home,
+    id: &str,
+    key: &str,
+    text: &str,
+) -> Result<settings::SetOutcome, String> {
+    settings::write_raw(home, id, key, text).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn list_backups(home: &Home, id: &str, key: &str) -> Result<Vec<BackupView>, String> {
+    let copies = backup::list(home, id, key).map_err(|e| format!("软件「{id}」：{e}"))?;
+    let dir = registry::info(home, id).map_err(|e| e.to_string())?.dir;
+    copies
+        .into_iter()
+        .map(|copy| {
+            // 只补充核心库已校验并列出的文件信息，前端不能指定路径。
+            let path = dir.join("backups").join(key).join(&copy.name);
+            let failure = |e| format!("无法读取软件「{id}」的备份「{}」：{e}", path.display());
+            if registry::canonicalize(&path).map_err(failure)? != path || !path.starts_with(&dir) {
+                return Err(format!(
+                    "软件「{id}」的备份路径越界：「{}」",
+                    path.display()
+                ));
+            }
+            let meta = path.metadata().map_err(failure)?;
+            let modified = meta.modified().map_err(failure)?;
+            let modified_ms = modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| format!("软件「{id}」的备份时间无效「{}」：{e}", path.display()))?
+                .as_millis();
+            Ok(BackupView {
+                name: copy.name,
+                size: meta.len(),
+                modified_ms,
+            })
+        })
+        .collect()
+}
+
+pub fn restore_backup(
+    home: &Home,
+    id: &str,
+    key: &str,
+    name: &str,
+) -> Result<settings::SetOutcome, String> {
+    backup::restore(home, id, key, name).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn set_toggle(
+    home: &Home,
+    id: &str,
+    key: &str,
+    on: bool,
+) -> Result<toggle::ToggleView, String> {
+    toggle::set(home, &toggle::SystemHost, id, key, on).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn run_action(home: &Home, id: &str, key: &str) -> Result<action::ActionOutcome, String> {
+    action::run(home, id, key).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn get_prefs(home: &Home) -> Result<prefs::Prefs, String> {
+    prefs::load(home).map_err(|e| e.to_string())
+}
+
+pub fn set_prefs(home: &Home, backup_keep: usize) -> Result<prefs::Prefs, String> {
+    if !(1..=100).contains(&backup_keep) {
+        return Err("配置备份份数必须为 1 到 100 的整数".into());
+    }
+    prefs::set_backup_keep(home, backup_keep).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +271,59 @@ cwd = "app"
         )
         .unwrap();
         (tmp, home)
+    }
+
+    #[test]
+    fn 设置命令返回core结构() {
+        // 场景：在临时根目录修改偏好和软件配置，开关、备份、还原与操作错误沿用核心库结果
+        let (_tmp, home) = fixture(
+            r#"kind = "copy"
+[[config]]
+id = "data"
+path = "config/data.json"
+[[setting]]
+id = "visible"
+config = "data"
+label = "显示"
+type = "bool"
+key = "visible"
+[[toggle]]
+id = "show"
+label = "显示"
+controls = ["setting"]
+setting = "visible""#,
+        );
+        assert_eq!(get_prefs(&home).unwrap().backup_keep, 10);
+        assert_eq!(set_prefs(&home, 2).unwrap().backup_keep, 2);
+        assert!(set_prefs(&home, 101).is_err());
+        assert_eq!(get_prefs(&home).unwrap().backup_keep, 2);
+        assert!(!app_settings(&home, "demo").unwrap().configs[0].exists);
+        let raw = r#"{"visible":false}"#;
+        assert!(
+            write_config(&home, "demo", "data", raw)
+                .unwrap()
+                .backup
+                .is_none()
+        );
+        assert!(write_config(&home, "demo", "data", "{").is_err());
+        assert_eq!(read_config(&home, "demo", "data").unwrap(), raw);
+        let outcome = set_setting(&home, "demo", "visible", true.into()).unwrap();
+        assert!(!outcome.needs_restart);
+        let view = app_settings(&home, "demo").unwrap();
+        assert_eq!(view.configs[0].settings[0].value, true);
+        assert_eq!(view.toggles[0].state, "on");
+        let copies = list_backups(&home, "demo", "data").unwrap();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].name, outcome.backup.unwrap().name);
+        assert_eq!(copies[0].size, 17);
+        restore_backup(&home, "demo", "data", &copies[0].name).unwrap();
+        assert_eq!(read_config(&home, "demo", "data").unwrap(), raw);
+        assert_eq!(set_toggle(&home, "demo", "show", true).unwrap().state, "on");
+        assert!(
+            run_action(&home, "demo", "missing")
+                .unwrap_err()
+                .contains("没有操作")
+        );
     }
 
     #[test]
