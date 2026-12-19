@@ -1,3 +1,17 @@
+use pinyin::ToPinyin;
+
+pub(crate) fn registration_id(name: &str) -> String {
+    let mut text = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if let Some(pinyin) = ch.to_pinyin() {
+            text.push_str(pinyin.plain());
+        } else {
+            text.push(ch);
+        }
+    }
+    slugify(&text)
+}
+
 pub fn slugify(name: &str) -> String {
     name.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -16,6 +30,13 @@ pub fn is_valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 汉字转拼音后再生成id() {
+        // 场景：中英数字混排时，汉字连写拼音，空格仍转为连字符
+        assert_eq!(registration_id("AI 抠图2"), "ai-koutu2");
+        assert_eq!(slugify("AI 抠图2"), "ai-2");
+    }
 
     #[test]
     fn 文件夹名转成软件id() {

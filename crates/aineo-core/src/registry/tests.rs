@@ -342,3 +342,90 @@ fn 拷贝不能把目标递归复制进自身() {
     assert!(register(&home, &src, copy_options()).is_err());
     assert!(!home.apps_dir().join("my-tool-v2").exists());
 }
+
+#[test]
+fn 构建输出文件夹取exe名作名字() {
+    // 场景：dist 只有 HotkeyHint.exe 时，登记取程序名并生成小写 ID（issue #001）
+    let (_tmp, home, src) = setup();
+    let dist = src.join("dist");
+    fs::create_dir(&dist).unwrap();
+    fs::write(dist.join("HotkeyHint.exe"), b"exe").unwrap();
+    register(&home, &dist, RegisterOptions::default()).unwrap();
+    let m = &scan(&home).apps[0].manifest;
+    assert_eq!(m.id, "hotkeyhint");
+    assert_eq!(m.name, "HotkeyHint");
+    assert_eq!(m.run.program, "HotkeyHint.exe");
+}
+
+#[test]
+fn 构建输出文件夹加入口时取上级文件夹名() {
+    // 场景：指定入口时，跳过连续的构建输出目录，取最近的普通文件夹名
+    let (_tmp, home, src) = setup();
+    let dir = src.join("xxx/Bin/RELEASE");
+    fs::create_dir_all(&dir).unwrap();
+    let options = RegisterOptions {
+        entry: Some("python main.py".into()),
+        ..Default::default()
+    };
+    let m = register(&home, &dir, options).unwrap().manifest;
+    assert_eq!(m.name, "xxx");
+    assert_eq!(m.id, "xxx");
+}
+
+#[test]
+fn 普通文件夹名不受影响() {
+    // 场景：普通文件夹只有一个 exe 时，仍保留文件夹原名
+    let (_tmp, home, src) = setup();
+    let m = register(&home, &src, RegisterOptions::default())
+        .unwrap()
+        .manifest;
+    assert_eq!(m.name, "My Tool_v2");
+    assert_eq!(m.id, "my-tool-v2");
+}
+
+#[test]
+fn 中文文件夹名生成拼音id() {
+    // 场景：登记中文文件夹时，名字保留中文，ID 使用无声调拼音
+    let (_tmp, home, src) = setup();
+    let dir = src.join("语音合成");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("Tool.exe"), b"exe").unwrap();
+    let m = register(&home, &dir, RegisterOptions::default())
+        .unwrap()
+        .manifest;
+    assert_eq!(m.id, "yuyinhecheng");
+    assert_eq!(m.name, "语音合成");
+}
+
+#[test]
+fn 无法生成id时提示指定() {
+    // 场景：全符号名字无法生成 ID 时，提示 --id，指定后保留原名
+    let (_tmp, home, src) = setup();
+    let dir = src.join("!!!");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("Tool.exe"), b"exe").unwrap();
+    let error = register(&home, &dir, RegisterOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("--id"));
+    let options = RegisterOptions {
+        id: Some("custom".into()),
+        ..Default::default()
+    };
+    let m = register(&home, &dir, options).unwrap().manifest;
+    assert_eq!(m.id, "custom");
+    assert_eq!(m.name, "!!!");
+}
+
+#[test]
+fn 构建输出文件夹显式id已占用时优先提示更换() {
+    // 场景：构建输出目录没有 exe 且指定 ID 已占用时，仍优先提示换 ID
+    let (_tmp, home, src) = setup();
+    manifest(&home, "demo", VALID);
+    let dir = src.join("dist");
+    fs::create_dir(&dir).unwrap();
+    let options = RegisterOptions {
+        id: Some("demo".into()),
+        ..Default::default()
+    };
+    let error = register(&home, &dir, options).unwrap_err();
+    assert!(error.to_string().contains("--id"));
+}
