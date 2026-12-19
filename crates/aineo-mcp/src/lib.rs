@@ -214,6 +214,17 @@ impl Server {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SetCategory {
+    id: String,
+    category: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+struct SetTags {
+    id: String,
+    tags: Vec<String>,
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -247,6 +258,38 @@ impl Server {
         self.change(peer, move |home| {
             migrate::restore_unattended(home, &a.id)?;
             Ok(json!({"id":a.id,"restored":true}))
+        })
+        .await
+    }
+    #[tool(
+        description = "按顺序列出可用主分类",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_categories(&self) -> Result<String, String> {
+        self.read(|h| Ok(json!(aineo_core::prefs::load(h)?.categories)))
+            .await
+    }
+    #[tool(description = "设置软件的主分类，传 null 或省略分类时清空")]
+    async fn set_category(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<SetCategory>,
+    ) -> Result<String, String> {
+        self.write(peer, "set_category", Some(a.id.clone()), move |h| {
+            registry::set_category(h, &a.id, a.category)?;
+            Ok(json!({"id":a.id}))
+        })
+        .await
+    }
+    #[tool(description = "替换软件的全部标签，空数组清空标签")]
+    async fn set_tags(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<SetTags>,
+    ) -> Result<String, String> {
+        self.write(peer, "set_tags", Some(a.id.clone()), move |h| {
+            registry::set_tags(h, &a.id, a.tags)?;
+            Ok(json!({"id":a.id}))
         })
         .await
     }
@@ -382,11 +425,14 @@ impl Server {
                         RunState::Stopped
                     }
                 };
-                apps.push(json!({
+                let mut row=json!({
                     "id": m.id, "name": m.name, "version": m.version, "description": m.description,
                     "tags": m.tags, "source": m.source.kind(), "cwd": m.run.cwd,
                     "running": state.is_running(), "external": state.is_external()
-                }));
+ });
+ if let Some(n)=m.category{row["category"]=json!(n);}
+ if let Some(url)=m.homepage{row["homepage"]=json!(url);}
+ apps.push(row);
             }
             Ok(json!({"apps":apps,"errors":scan.errors}))
         })

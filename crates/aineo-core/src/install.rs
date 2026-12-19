@@ -145,6 +145,9 @@ fn write_manifest(stage: &Path, manifest: &Manifest) -> Result<()> {
 
 #[derive(serde::Deserialize)]
 struct Bundled {
+    category: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
     name: Option<String>,
     #[serde(default)]
     description: String,
@@ -202,6 +205,8 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             None => {
                 let (program, args) = registry::resolve_entry(&payload, options.entry.as_deref())?;
                 Bundled {
+                    category: None,
+                    tags: vec![],
                     name: None,
                     description: String::new(),
                     run: Run {
@@ -223,7 +228,9 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             id: id.clone(),
             name: entry.name.unwrap_or_else(|| name.to_owned()),
             version,
-            tags: Vec::new(),
+            category: entry.category,
+            homepage: Some(format!("https://github.com/{repo}")),
+            tags: entry.tags,
             description: entry.description,
             run: entry.run,
             source,

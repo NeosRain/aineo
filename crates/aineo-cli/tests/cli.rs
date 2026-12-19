@@ -369,3 +369,28 @@ fn 命令行写原文并按备份名还原() {
     );
     assert_eq!(aineo(root, &["config", "sample", "ui"]).stdout, b"{}");
 }
+
+#[test]
+fn 命令行改分类和标签() {
+    // 场景：新增主分类并分配，增删标签，列表与详情显示主页和修改结果
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    fs::create_dir_all(h.join("apps/web")).unwrap();
+    fs::write(h.join("apps/web/aineo.toml"),"id='web'\nname='Web'\nhomepage='https://example.org'\ntags=['old']\n[run]\nprogram='web'\ncwd='app'\n[source]\nkind='copy'").unwrap();
+    for args in [
+        &["categories", "--add", "网站"][..],
+        &["category", "web", "网站"],
+        &["tag", "web", "--add", "new", "--remove", "old"],
+    ] {
+        let o = aineo(h, args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let info = json_output(h, &["info", "web", "--json"]);
+    assert_eq!(info["tags"], json!(["new"]));
+    assert_eq!(info["category"], "网站");
+    let list = json_output(h, &["list", "--json"]);
+    assert_eq!(list["apps"][0]["homepage"], "https://example.org");
+    assert_eq!(list["apps"][0]["category"], "网站");
+    assert!(aineo(h, &["category", "web", "--clear"]).status.success());
+    assert!(json_output(h, &["info", "web", "--json"])["category"].is_null());
+}

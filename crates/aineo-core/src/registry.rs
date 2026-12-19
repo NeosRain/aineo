@@ -125,6 +125,64 @@ pub fn info(home: &Home, id: &str) -> Result<App> {
     read_app(&apps.join(id))?.ok_or_else(missing)
 }
 
+fn edit_field(home: &Home, id: &str, key: &str, value: Option<toml_edit::Value>) -> Result<()> {
+    let path = info(home, id)?.dir.join("aineo.toml");
+    let mut text = fs::read_to_string(&path).map_err(io_error(&path))?;
+    // 只替换 toml_edit 定位的字节区间，保留独立注释、混合换行和末尾空白。
+    let doc = toml_edit::Document::parse(text.as_str())
+        .map_err(|e| invalid(&path, format!("清单格式错误：{}", e.message())))?;
+    if let Some(item) = doc.get(key) {
+        let missing = || invalid(&path, format!("无法定位清单字段「{key}」"));
+        let span = item.span().ok_or_else(missing)?;
+        if let Some(value) = value {
+            text.replace_range(span, &value.to_string());
+        } else {
+            let start = doc
+                .as_table()
+                .key(key)
+                .and_then(|k| k.span())
+                .ok_or_else(missing)?
+                .start;
+            let suffix = &text[span.end..];
+            let end = span.end
+                + if suffix.starts_with("\r\n") {
+                    2
+                } else {
+                    usize::from(suffix.starts_with('\n'))
+                };
+            text.replace_range(start..end, "");
+        }
+    } else if let Some(value) = value {
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        text.insert_str(start, &format!("{key} = {value}{newline}"));
+    } else {
+        return Ok(());
+    }
+    crate::prefs::atomic_write(&path, &text)
+}
+
+pub fn set_category(home: &Home, id: &str, category: Option<String>) -> Result<()> {
+    if let Some(name) = &category
+        && !crate::prefs::load(home)?.categories.contains(name)
+    {
+        return Err(invalid(
+            &home.root.join("settings.toml"),
+            format!("软件「{id}」的分类「{name}」不在名单里"),
+        ));
+    }
+    edit_field(home, id, "category", category.map(Into::into))
+}
+
+pub fn set_tags(home: &Home, id: &str, tags: Vec<String>) -> Result<()> {
+    edit_field(
+        home,
+        id,
+        "tags",
+        Some(tags.into_iter().collect::<toml_edit::Array>().into()),
+    )
+}
+
 impl Scan {
     fn error(&mut self, folder: String, error: Error) {
         self.errors.push(ScanError {
@@ -367,6 +425,8 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
         id,
         name,
         version: String::new(),
+        category: None,
+        homepage: None,
         tags: Vec::new(),
         description: String::new(),
         run: Run {

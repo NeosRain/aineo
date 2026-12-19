@@ -6,6 +6,8 @@ export interface AppView {
   description: string;
   version: string;
   source: "local" | "copy" | "github-release" | "git";
+  category?: string | null;
+  homepage?: string | null;
   tags: string[];
   running: boolean;
   external: boolean;
@@ -19,6 +21,15 @@ export function iconButtonProps(key: MessageKey) {
 export function statusLabel(app: AppView) {
   if (!app.running) return t("stopped");
   return t("running") + (app.external ? t("external") : "");
+}
+
+export function groupByCategory(apps: AppView[], categories: string[]) {
+  const groups = new Map(categories.map(name => [name, [] as AppView[]]));
+  const other: AppView[] = [];
+  for (const app of apps) (groups.get(app.category ?? "") ?? other).push(app);
+  const result = Array.from(groups, ([tag, apps]) => ({ tag, apps })).filter(group => group.apps.length);
+  if (other.length) result.push({ tag: t("uncategorized"), apps: other });
+  return result;
 }
 
 export function groupByTags(apps: AppView[]) {
@@ -40,7 +51,7 @@ export function groupByTags(apps: AppView[]) {
 export function filterApps(apps: AppView[], query: string) {
   const term = query.trim().toLowerCase();
   return apps.filter(app =>
-    [app.name, app.id, app.description, ...app.tags].some(value => value.toLowerCase().includes(term))
+    [app.name, app.id, app.description, app.category ?? "", ...app.tags].some(value => value.toLowerCase().includes(term))
   );
 }
 
@@ -69,4 +80,10 @@ export function iconColor(id: string) {
 
 export function sourceLabel(source: AppView["source"]) {
   return t(source);
+}
+
+export function homepageLabel(homepage?: string | null) {
+  if (!homepage) return null;
+  const url = URL.parse(homepage);
+  return url?.hostname === "github.com" ? "GitHub" : t("homepage");
 }

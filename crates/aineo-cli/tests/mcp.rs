@@ -125,6 +125,9 @@ fn 列出全部工具() {
         "plan_migration",
         "migrate_app",
         "restore_migration",
+        "list_categories",
+        "set_category",
+        "set_tags",
         "list_apps",
         "get_app",
         "launch_app",
@@ -155,6 +158,7 @@ fn 列出全部工具() {
                 name,
                 "list_apps"
                     | "plan_migration"
+                    | "list_categories"
                     | "get_app"
                     | "read_logs"
                     | "recent_activity"
@@ -384,4 +388,22 @@ fn 通过mcp改设置并还原原文() {
     assert_eq!(records[0]["actor"], "mcp:test-agent");
     assert_eq!(records[0]["action"], "restore_backup");
     assert_eq!(records[2]["detail"], "ui");
+}
+
+#[test]
+fn 通过mcp编辑主分类与标签() {
+    // 场景：Agent 读取名单后修改分类和标签，再通过详情确认并清空分类
+    let mut c = Client::connect();
+    let src = c.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("demo.exe"), []).unwrap();
+    c.ok("register_app", json!({"path":src}));
+    assert_eq!(c.ok("list_categories", json!({}))[0], "AI");
+    c.ok("set_category", json!({"id":"demo","category":"AI"}));
+    c.ok("set_tags", json!({"id":"demo","tags":["生成"]}));
+    let m = c.ok("get_app", json!({"id":"demo"}));
+    assert_eq!(m["category"], "AI");
+    assert_eq!(m["tags"], json!(["生成"]));
+    c.ok("set_category", json!({"id":"demo","category":null}));
+    assert!(c.ok("get_app", json!({"id":"demo"}))["category"].is_null());
 }

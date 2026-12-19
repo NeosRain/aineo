@@ -232,6 +232,60 @@ async fn open_home(home: State<'_, Home>) -> Result<(), String> {
     .await
 }
 
+#[tauri::command]
+async fn set_category(
+    home: State<'_, Home>,
+    id: String,
+    category: Option<String>,
+) -> Result<(), String> {
+    blocking(home, move |h| {
+        registry::set_category(h, &id, category).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn set_tags(home: State<'_, Home>, id: String, tags: Vec<String>) -> Result<(), String> {
+    blocking(home, move |h| {
+        registry::set_tags(h, &id, tags).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn edit_categories(
+    home: State<'_, Home>,
+    action: String,
+    name: String,
+    new_name: Option<String>,
+    to: Option<usize>,
+) -> Result<prefs::Prefs, String> {
+    blocking(home, move |h| {
+        match action.as_str() {
+            "add" => prefs::add_category(h, &name),
+            "remove" => prefs::remove_category(h, &name),
+            "rename" => {
+                prefs::rename_category(h, &name, new_name.as_deref().ok_or("缺少分类新名称")?)
+            }
+            "move" => prefs::move_category(h, &name, to.ok_or("缺少分类位置")?),
+            _ => return Err("未知分类操作".into()),
+        }
+        .map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+fn open_homepage(home: State<'_, Home>, id: String) -> Result<(), String> {
+    let app = registry::info(&home, &id).map_err(|e| e.to_string())?;
+    let raw = app
+        .manifest
+        .homepage
+        .ok_or_else(|| format!("软件「{id}」没有主页"))?;
+    let url = tauri::Url::parse(&raw).map_err(|e| format!("软件「{id}」主页无效：{e}"))?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return Err(format!("软件「{id}」主页仅支持 HTTP 或 HTTPS"));
+    }
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+        .map_err(|e| format!("无法打开软件「{id}」主页：{e}"))
+}
 // 从已登记的软件解析目标，前端不能指定任意文件或协议。
 #[tauri::command]
 fn open_location(home: State<'_, Home>, id: String, source: bool) -> Result<(), String> {
@@ -304,6 +358,10 @@ fn main() {
             run_action,
             get_prefs,
             set_prefs,
+            set_category,
+            set_tags,
+            edit_categories,
+            open_homepage,
             list,
             detail,
             launch,

@@ -15,7 +15,10 @@ pub struct Manifest {
     pub version: String,
     #[serde(default)]
     pub description: String,
-    /// 标签：GUI 按它分组；没有标签的归「未分类」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     pub run: Run,
@@ -86,6 +89,16 @@ impl Manifest {
         }
         if manifest.run.program.trim().is_empty() {
             return Err("入口 run.program 不能为空".into());
+        }
+        if let Some(url) = &manifest.homepage {
+            let uri = url
+                .parse::<ureq::http::Uri>()
+                .map_err(|_| "主页地址无效，请使用 HTTP 或 HTTPS 网址")?;
+            if !matches!(uri.scheme_str(), Some("http" | "https"))
+                || uri.host().is_none_or(str::is_empty)
+            {
+                return Err("主页必须是 HTTP 或 HTTPS 网址".into());
+            }
         }
         manifest.validate()?;
         Ok(manifest)
@@ -283,6 +296,16 @@ impl Manifest {
 mod tests {
     use super::*;
     use crate::fixtures::*;
+    #[test]
+    fn 分类与主页字段() {
+        // 场景：解析并输出主分类和主页，拒绝非 HTTP(S) 网址
+        let text = format!("category='开发'\nhomepage='https://example.org/a'\n{BASE}");
+        let m = Manifest::parse(&text, "demo").unwrap();
+        let out = serde_json::to_value(m).unwrap();
+        assert_eq!(out["category"], "开发");
+        assert_eq!(out["homepage"], "https://example.org/a");
+        assert!(Manifest::parse(&text.replace("https", "file"), "demo").is_err());
+    }
     #[test]
     fn 旧清单没有新段照常解析() {
         // 场景：读取旧清单，设置、开关和操作都为空
