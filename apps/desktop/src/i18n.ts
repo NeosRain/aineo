@@ -8,7 +8,7 @@ const zhCN = {
   library:"我的软件", discover:"发现", agent:"Agent 动态", settings:"设置",
   root:"根目录", version:"版本", soon:"即将推出", count:"个", search:"搜索软件",
   card:"卡片", grid:"宫格", list:"列表", add:"添加软件", close:"关闭", cancel:"取消",
-  folder:"文件夹", code:"源码", more:"更多", running:"运行中", stopped:"未运行",
+  folder:"文件夹", code:"源码", more:"更多", running:"运行中", stopped:"未运行", external:"（外部启动）",
   launch:"启动", stop:"停止", update:"更新", uninstall:"卸载", purge:"彻底卸载",
   source:"来源", location:"位置", entry:"入口", tags:"标签", logs:"运行日志",
   noLogs:"暂无运行日志", empty:"还没有软件，点击「添加软件」开始。", none:"没有找到匹配的软件",

@@ -2,8 +2,7 @@
 use aineo_core::{
     action, backup,
     home::Home,
-    install,
-    launch::{self, RunState},
+    install, launch,
     manifest::{Manifest, Source},
     prefs,
     registry::{self, ScanError},
@@ -27,6 +26,7 @@ pub struct AppView {
     pub tags: Vec<String>,
     pub source: &'static str,
     pub running: bool,
+    pub external: bool,
 }
 
 fn summary(home: &Home, manifest: Manifest) -> Result<AppView, registry::Error> {
@@ -38,7 +38,8 @@ fn summary(home: &Home, manifest: Manifest) -> Result<AppView, registry::Error> 
         description: manifest.description,
         tags: manifest.tags,
         source: manifest.source.kind(),
-        running: matches!(state, RunState::Running { .. }),
+        running: state.is_running(),
+        external: state.is_external(),
     })
 }
 
@@ -345,6 +346,7 @@ setting = "visible""#,
         assert_eq!(app.tags, ["语音", "效率"]);
         assert_eq!(app.source, "copy");
         assert!(!app.running);
+        assert!(!app.external);
     }
 
     #[test]
@@ -360,6 +362,7 @@ setting = "visible""#,
         let view = detail(&home, "demo").unwrap();
         assert_eq!(view.dir, dir);
         assert_eq!(view.program, "python");
+        assert!(!view.app.external);
         assert_eq!(view.args, ["app.py"]);
         assert_eq!(view.cwd.to_str(), Some("app"));
         assert_eq!(view.logs.len(), 200);

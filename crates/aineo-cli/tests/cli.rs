@@ -46,7 +46,7 @@ kind = "copy"
     let list = json_output(root, &["list", "--json"]);
     assert_eq!(
         list["apps"],
-        json!([{"id":"web","name":"网页","version":"1.0","source":"copy","cwd":"app","running":false}])
+        json!([{"id":"web","name":"网页","version":"1.0","source":"copy","cwd":"app","running":false,"external":false}])
     );
     assert_eq!(list["errors"][0]["folder"], "bad");
     assert!(!list["errors"][0]["reason"].as_str().unwrap().is_empty());
@@ -55,7 +55,7 @@ kind = "copy"
         json!({
             "id":"web","name":"网页","version":"1.0","description":"示例",
             "run":{"program":"npm","args":["run","dev"],"cwd":"app"},
-            "source":{"kind":"copy"},"running":false
+            "source":{"kind":"copy"},"running":false,"external":false
         })
     );
     let text = String::from_utf8(aineo(root, &["list"]).stdout).unwrap();
@@ -132,6 +132,47 @@ fn register_demo(root: &Path, entry: &str) {
     fs::create_dir(&src).unwrap();
     let output = aineo(root, &["register", src.to_str().unwrap(), "--entry", entry]);
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn 列表输出外部启动标记() {
+    // 场景：登记正在运行的测试程序，列表和详情都标出外部启动（issue #004）
+    let tmp = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    register_demo(tmp.path(), &format!("'{}'", exe.display()));
+    let list = json_output(tmp.path(), &["list", "--json"]);
+    let info = json_output(tmp.path(), &["info", "demo", "--json"]);
+    for app in [&list["apps"][0], &info] {
+        assert_eq!(app["external"], true);
+        assert_eq!(app["running"], true);
+    }
+}
+
+#[test]
+fn 不把其他目录的同名进程算作外部启动() {
+    // 场景：测试进程与登记入口同名但位于不同目录，过期记录清理后仍应未运行（issue #004）
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap();
+    register_demo(root, name.to_str().unwrap());
+    fs::write(root.join("demo").join(name), []).unwrap();
+    let logs = root.join("apps/demo/logs");
+    fs::create_dir(&logs).unwrap();
+    let record = logs.join("run.json");
+    fs::write(
+        &record,
+        json!({
+            "pid": std::process::id(), "started_at": 1, "program": name.to_str().unwrap()
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let list = json_output(root, &["list", "--json"]);
+    assert_eq!(list["errors"], json!([]));
+    assert_eq!(list["apps"][0]["running"], false);
+    assert_eq!(list["apps"][0]["external"], false);
+    assert!(!record.exists());
 }
 
 #[test]

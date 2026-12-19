@@ -267,10 +267,8 @@ fn write(
     let text = render(&path, old.as_deref())?;
     parse(&path, c, Some(&text))?;
     let needs_restart = apply == Apply::Restart
-        && (matches!(
-            launch::try_status(home, &app.manifest.id)?,
-            launch::RunState::Running { .. }
-        ) || toggle::running(app, host)?);
+        && (launch::try_status_with_host(home, host, &app.manifest.id)?.is_running()
+            || toggle::running(app, host)?);
     let backup = old
         .as_ref()
         .map(|raw| backup::save(home, app, c, raw.as_bytes()))
@@ -415,6 +413,15 @@ key="items.0.n"
                 .is_some()
         );
         assert_eq!(read_raw(&h, "demo", "data").unwrap(), "[]");
+    }
+    #[test]
+    fn 外部运行时改重启项提示重启() {
+        // 场景：没有进程开关，外部正在运行，修改重启项应提示重启（issue #004）
+        let extra = BOOL.replace("type=\"bool\"", "type=\"bool\"\napply=\"restart\"");
+        let (_tmp, h, _) = app(&extra);
+        let host = crate::toggle::tests::Fake::new(true, false);
+        let result = set_with_host(&h, &host, "demo", "visible", json!(true)).unwrap();
+        assert!(result.needs_restart);
     }
     #[test]
     fn 重启项在运行时提示需要重启() {

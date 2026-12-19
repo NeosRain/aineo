@@ -194,7 +194,7 @@ kind = "copy"
     assert_eq!(
         list["apps"],
         json!([{"id":"web","name":"网页","version":"1.0",
-        "description":"示例","tags":["开发","网站"],"source":"copy","cwd":"app","running":false}])
+        "description":"示例","tags":["开发","网站"],"source":"copy","cwd":"app","running":false,"external":false}])
     );
     assert_eq!(list["errors"][0]["folder"], "bad");
 }
@@ -242,6 +242,7 @@ fn 启动读日志再停止() {
     }
     let info = client.ok("get_app", json!({"id":"demo"}));
     assert_eq!(info["running"], true);
+    assert_eq!(info["external"], false);
     assert_eq!(info["logs"], json!(["ready"]));
     assert_eq!(info["source"]["kind"], "local");
     client.ok("stop_app", json!({"id":"demo"}));

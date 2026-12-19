@@ -305,23 +305,28 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             let mut apps = Vec::new();
             for app in scan.apps {
                 let m = app.manifest;
-                let running = match launch::try_status(&home, &m.id) {
-                    Ok(state) => matches!(state, RunState::Running { .. }),
+                let state = match launch::try_status(&home, &m.id) {
+                    Ok(state) => state,
                     Err(error) => {
                         scan.errors.push(registry::ScanError {
                             folder: m.id.clone(),
                             reason: error.to_string(),
                         });
-                        false
+                        RunState::Stopped
                     }
                 };
                 if json {
                     apps.push(json!({
                         "id": m.id, "name": m.name, "version": m.version,
-                        "source": m.source.kind(), "cwd": m.run.cwd, "running": running
+                        "source": m.source.kind(), "cwd": m.run.cwd,
+                        "running": state.is_running(), "external": state.is_external()
                     }));
                 } else {
-                    let label = if running { "  运行中" } else { "" };
+                    let label = if state.is_running() {
+                        "  运行中"
+                    } else {
+                        ""
+                    };
                     println!(
                         "{}  {}  {}  {}{label}",
                         m.id,
@@ -343,10 +348,9 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             let m = registry::info(&home, &id)?.manifest;
             if json {
                 let mut info = serde_json::to_value(&m)?;
-                info["running"] = json!(matches!(
-                    launch::status(&home, &id),
-                    RunState::Running { .. }
-                ));
+                let state = launch::status(&home, &id);
+                info["running"] = json!(state.is_running());
+                info["external"] = json!(state.is_external());
                 println!("{info}");
             } else {
                 println!("{}  {}  {}  {}", m.id, m.name, m.version, m.source.kind());
