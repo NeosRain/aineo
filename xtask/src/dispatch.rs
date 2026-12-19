@@ -10,7 +10,7 @@ use std::process::Command;
 
 const PACKAGE: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 const MODEL: &str = "gpt-6.3-astra";
-const RESUME_PROMPT: &str = "规格 openspec/changes/{id}/tasks.md 末尾新增了设计回答或审查意见。只读最新那一节，在你已有的工作基础上继续；完成后照旧给出中文交付报告。";
+const RESUME_PROMPT: &str = "上一轮在半路中断了（额度用完或进程被打断），你的改动都还在工作树里。如果规格 openspec/changes/{id}/tasks.md 末尾有新增的设计回答或审查意见，先读最新那一节；没有就直接在已有改动上把规格做完，不要停下来提问。完成后照旧给出中文交付报告。";
 
 fn run_dir_base(main: &Path, id: &str) -> PathBuf {
     main.join("work").join("ai-runs").join(id)
