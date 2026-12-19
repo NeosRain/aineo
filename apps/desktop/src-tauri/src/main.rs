@@ -115,8 +115,7 @@ fn open_location(home: State<'_, Home>, id: String, source: bool) -> Result<(), 
                 .map_err(|e| format!("无法打开软件「{id}」的源码网址：{e}"))
         }
         SourceLocation::Folder(path) => {
-            let dir = path
-                .canonicalize()
+            let dir = registry::canonicalize(&path)
                 .map_err(|e| format!("无法访问软件「{id}」的文件夹「{}」：{e}", path.display()))?;
             if !dir.is_dir()
                 || (matches!(app.manifest.source, aineo_core::manifest::Source::Copy)

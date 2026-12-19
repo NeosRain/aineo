@@ -116,12 +116,8 @@ fn 命令入口在工作目录里带参数执行() {
     let log = fs::read_to_string(demo.logs.join("latest.log")).unwrap();
     let cwd = log.lines().next().unwrap().strip_prefix("cwd=").unwrap();
     assert_eq!(
-        fs::canonicalize(cwd).unwrap(),
-        demo.home
-            .apps_dir()
-            .join("demo/app")
-            .canonicalize()
-            .unwrap()
+        dunce::canonicalize(cwd).unwrap(),
+        dunce::canonicalize(demo.home.apps_dir().join("demo/app")).unwrap()
     );
     assert!(log.contains(r#"args=["run", "my script.py", "--exit", "0"]"#));
 }
