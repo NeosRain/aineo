@@ -199,7 +199,7 @@ cwd = "app"
     fn 详情含入口位置和日志() {
         // 场景：日志超过 200 行，详情只含末尾 200 行和完整入口、软件位置
         let (_tmp, home) = fixture("kind = 'copy'");
-        let dir = home.apps_dir().join("demo").canonicalize().unwrap();
+        let dir = registry::canonicalize(home.apps_dir().join("demo")).unwrap();
         fs::write(
             dir.join("logs/latest.log"),
             format!("旧\n{}末行\n", "新\n".repeat(199)),

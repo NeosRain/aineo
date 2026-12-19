@@ -105,11 +105,11 @@ fn 原地登记只写清单不动原文件夹() {
     assert_eq!(m.name, "My Tool_v2");
     assert_eq!(m.run.program, "Tool.exe");
     assert!(m.run.args.is_empty());
-    assert_eq!(m.run.cwd, src.canonicalize().unwrap());
+    assert_eq!(m.run.cwd, dunce::canonicalize(&src).unwrap());
     assert_eq!(
         m.source,
         Source::Local {
-            path: src.canonicalize().unwrap()
+            path: dunce::canonicalize(&src).unwrap()
         }
     );
     assert_eq!(fs::read_dir(&src).unwrap().count(), 1);
@@ -428,4 +428,70 @@ fn 构建输出文件夹显式id已占用时优先提示更换() {
     };
     let error = register(&home, &dir, options).unwrap_err();
     assert!(error.to_string().contains("--id"));
+}
+
+#[cfg(windows)]
+#[test]
+fn 清单路径不带扩展前缀() {
+    // 场景：原地登记普通路径后，清单的来源和工作目录都不带扩展前缀（issue #002）
+    let (_tmp, home, src) = setup();
+    register(&home, &src, RegisterOptions::default()).unwrap();
+    let m = info(&home, "my-tool-v2").unwrap().manifest;
+    let Source::Local { path } = m.source else {
+        panic!("应为原地登记")
+    };
+    assert!(!path.to_string_lossy().starts_with(r"\\?\"));
+    assert!(!m.run.cwd.to_string_lossy().starts_with(r"\\?\"));
+}
+
+#[cfg(windows)]
+#[test]
+fn 软件文件夹路径不带扩展前缀() {
+    // 场景：登记后查询软件，返回普通形式的软件文件夹路径
+    let (_tmp, home, src) = setup();
+    register(&home, &src, RegisterOptions::default()).unwrap();
+    assert!(
+        !info(&home, "my-tool-v2")
+            .unwrap()
+            .dir
+            .to_string_lossy()
+            .starts_with(r"\\?\")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn 旧清单带扩展前缀仍可用() {
+    // 场景：旧清单的来源和工作目录带扩展前缀，仍能扫描、查询并前台启动
+    use crate::launch::{Launched, Mode, launch};
+    let (_tmp, home, src) = setup();
+    let path = PathBuf::from(format!(
+        r"\\?\{}",
+        dunce::canonicalize(&src).unwrap().display()
+    ));
+    let mut m: Manifest = toml::from_str(VALID).unwrap();
+    m.source = Source::Local { path: path.clone() };
+    m.run.cwd = path.clone();
+    m.run.program = "cmd.exe".into();
+    m.run.args = vec!["/d".into(), "/c".into(), "exit 7".into()];
+    manifest(&home, "demo", &toml::to_string(&m).unwrap());
+    assert_eq!(scan(&home).apps[0].manifest.source, Source::Local { path });
+    assert_eq!(info(&home, "demo").unwrap().manifest.id, "demo");
+    assert!(matches!(
+        launch(&home, "demo", Mode::Wait).unwrap(),
+        Launched::Exited { code: 7 }
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn 根目录超长仍不能在来源内登记() {
+    // 场景：根目录因超长保留扩展前缀而来源没有，登记仍应在创建 apps 前被拒绝（issue #002）
+    let (_tmp, _, src) = setup();
+    let root = src.join("a".repeat(150)).join("b".repeat(150));
+    fs::create_dir_all(&root).unwrap();
+    let home = Home::new(root);
+    let error = register(&home, &src, RegisterOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("根目录不能位于原文件夹"));
+    assert!(!home.apps_dir().exists());
 }

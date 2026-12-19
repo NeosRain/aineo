@@ -55,8 +55,47 @@ pub(super) fn latest(repo: &str, dir: &Path) -> Result<Option<Release>> {
         .map_err(|e| invalid(dir, format!("查询 {repo} 最新 Release 失败：{e}")))
 }
 
+#[derive(Default)]
+struct Target {
+    native: bool,
+    msvc: bool,
+    gnu: bool,
+}
+
+fn target(name: &str, arch: &str) -> Option<Target> {
+    let name = name
+        .to_ascii_lowercase()
+        .replace("x86_64", "x64")
+        .replace("x86-64", "x64");
+    let mut target = Target::default();
+    for word in name.split(|c: char| !c.is_alphanumeric()) {
+        let platform = match word {
+            "linux" | "darwin" | "macos" | "mac" | "osx" | "apple" | "android" | "freebsd" => {
+                return None;
+            }
+            "x64" | "amd64" | "win64" => "x86_64",
+            "arm64" | "aarch64" => "aarch64",
+            "i686" | "i386" | "x86" | "win32" | "ia32" => "x86",
+            "msvc" => {
+                target.msvc = true;
+                continue;
+            }
+            "gnu" => {
+                target.gnu = true;
+                continue;
+            }
+            _ => continue,
+        };
+        if platform != arch {
+            return None;
+        }
+        target.native = true;
+    }
+    Some(target)
+}
+
 impl Release {
-    fn select(&self, stage: &Path, requested: Option<&str>) -> Result<&Asset> {
+    fn select(&self, stage: &Path, requested: Option<&str>, arch: &str) -> Result<&Asset> {
         let mut candidates = Vec::new();
         let mut installers = false;
         for asset in &self.assets {
@@ -89,14 +128,21 @@ impl Release {
         if let [asset] = candidates.as_slice() {
             return Ok(asset);
         }
-        let mut windows = candidates.iter().filter(|a| {
-            let name = a.name.to_ascii_lowercase();
-            ["windows", "win", "x64", "x86_64"]
-                .iter()
-                .any(|s| name.contains(s))
-        });
-        if let (Some(asset), None) = (windows.next(), windows.next()) {
+        let mut matches = candidates
+            .iter()
+            .filter_map(|&asset| target(&asset.name, arch).map(|t| (asset, t)))
+            .collect::<Vec<_>>();
+        if matches.iter().any(|(_, t)| t.native) {
+            matches.retain(|(_, t)| t.native);
+        }
+        if matches.iter().any(|(_, t)| t.msvc) {
+            matches.retain(|(_, t)| !t.gnu || t.msvc);
+        }
+        if let [(asset, _)] = matches.as_slice() {
             return Ok(asset);
+        }
+        if !matches.is_empty() {
+            candidates = matches.into_iter().map(|(asset, _)| asset).collect();
         }
         let names = candidates
             .iter()
@@ -116,7 +162,7 @@ impl Release {
         requested: Option<&str>,
         no_verify: bool,
     ) -> Result<Source> {
-        let asset = self.select(stage, requested)?;
+        let asset = self.select(stage, requested, env::consts::ARCH)?;
         if !safe_segment(&asset.name) {
             return Err(invalid(stage, "资产路径不合法"));
         }
@@ -237,4 +283,135 @@ fn extract(path: &Path, payload: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RG: [&str; 4] = [
+        "ripgrep-16.0.0-aarch64-pc-windows-msvc.zip",
+        "ripgrep-16.0.0-i686-pc-windows-msvc.zip",
+        "ripgrep-16.0.0-x86_64-pc-windows-gnu.zip",
+        "ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+    ];
+
+    fn pick(names: &[&str], arch: &str, requested: Option<&str>) -> Result<String> {
+        let assets = names
+            .iter()
+            .map(|name| Asset {
+                name: name.to_string(),
+                browser_download_url: String::new(),
+                url: None,
+                digest: None,
+            })
+            .collect::<Vec<_>>();
+        Release {
+            tag_name: String::new(),
+            assets,
+        }
+        .select(Path::new("stage"), requested, arch)
+        .map(|a| a.name.clone())
+    }
+
+    #[test]
+    fn 按本机架构和msvc挑资产() {
+        // 场景：ripgrep 有四个 Windows 构建，x86_64 机器选同架构的 msvc（issue #003）
+        assert_eq!(
+            pick(&RG, "x86_64", None).unwrap(),
+            "ripgrep-16.0.0-x86_64-pc-windows-msvc.zip"
+        );
+    }
+
+    #[test]
+    fn arm64机器挑arm64资产() {
+        // 场景：同一组构建在 ARM64 机器上选 aarch64
+        assert_eq!(
+            pick(&RG, "aarch64", None).unwrap(),
+            "ripgrep-16.0.0-aarch64-pc-windows-msvc.zip"
+        );
+    }
+
+    #[test]
+    fn darwin不算windows() {
+        // 场景：同架构有 Darwin 和 Windows 构建，只选 Windows
+        assert_eq!(
+            pick(
+                &["tool-darwin-x64.zip", "tool-windows-x64.zip"],
+                "x86_64",
+                None
+            )
+            .unwrap(),
+            "tool-windows-x64.zip"
+        );
+    }
+
+    #[test]
+    fn win64和win32按架构区分() {
+        // 场景：两个版本分别标明位数，x86_64 机器选 win64
+        assert_eq!(
+            pick(&["app-win64.zip", "app-win32.zip"], "x86_64", None).unwrap(),
+            "app-win64.zip"
+        );
+    }
+
+    #[test]
+    fn 没有本机架构时用无架构资产() {
+        // 场景：只有 ARM64 和通用包时，x86_64 机器选通用包
+        assert_eq!(
+            pick(&["app-arm64.zip", "app.zip"], "x86_64", None).unwrap(),
+            "app.zip"
+        );
+    }
+
+    #[test]
+    fn 仍有多个时只列筛剩的候选() {
+        // 场景：两个 x64 包仍有歧义，提示手选且不列其他架构
+        let err = pick(&["a-x64.zip", "app-arm64.zip", "b-x64.zip"], "x86_64", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.ends_with("请用 --asset 指定资产，候选：a-x64.zip、b-x64.zip"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn 指定资产时不自动挑选() {
+        // 场景：显式指定其他架构的文件时，按原名精确匹配
+        assert_eq!(
+            pick(
+                &["app-arm64.zip", "app-x64.zip"],
+                "x86_64",
+                Some("app-arm64.zip")
+            )
+            .unwrap(),
+            "app-arm64.zip"
+        );
+    }
+
+    #[test]
+    fn 独立的x86才是32位() {
+        // 场景：x86 的两种 64 位组合写法都不匹配 32 位机器
+        assert_eq!(
+            pick(&["a-x86_64.zip", "a-X86-64.zip", "a-x86.exe"], "x86", None).unwrap(),
+            "a-x86.exe"
+        );
+    }
+
+    #[test]
+    fn 无匹配时列全部可安装资产() {
+        // 场景：架构或系统都不匹配时，列出所有可手选的包
+        let err = pick(
+            &["a-linux-x64.zip", "b-arm64.exe", "setup.exe"],
+            "x86_64",
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.ends_with("请用 --asset 指定资产，候选：a-linux-x64.zip、b-arm64.exe"),
+            "{err}"
+        );
+    }
 }

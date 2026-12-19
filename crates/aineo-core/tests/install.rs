@@ -292,11 +292,17 @@ fn 没有校验值时需要明确跳过() {
 fn 多个候选时要求指定资产() {
     // 场景：20，筛选后仍有多个候选，提示全部名称和 --asset，显式选择后安装
     scenario(|h| {
-        release(h, "v1", &["linux.zip", "win.exe", "X64.exe"], b"body", true);
+        release(
+            h,
+            "v1",
+            &["windows.zip", "win.exe", "Win-portable.exe"],
+            b"body",
+            true,
+        );
         let e = install(h, SPEC, Default::default())
             .unwrap_err()
             .to_string();
-        for word in ["linux.zip", "win.exe", "X64.exe", "--asset"] {
+        for word in ["windows.zip", "win.exe", "Win-portable.exe", "--asset"] {
             assert!(e.contains(word), "{e}");
         }
         empty(h);
@@ -304,14 +310,14 @@ fn 多个候选时要求指定资产() {
             h,
             "github.com/org/My_Tool",
             InstallOptions {
-                asset: Some("X64.exe".into()),
+                asset: Some("Win-portable.exe".into()),
                 id: Some("other".into()),
                 ..Default::default()
             },
         )
         .unwrap();
         assert_eq!(app.manifest.id, "other");
-        assert_eq!(app.manifest.run.program, "X64.exe");
+        assert_eq!(app.manifest.run.program, "Win-portable.exe");
         release(h, "v1", &["linux.zip", "Win.exe"], b"body", true);
         assert_eq!(
             install(h, SPEC, Default::default())

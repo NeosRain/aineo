@@ -9,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// 调用方校验软件文件夹时，使用与 App.dir 一致的规范路径形式。
+pub use dunce::canonicalize;
+
 #[derive(Debug)]
 pub struct App {
     pub dir: PathBuf,
@@ -76,14 +79,14 @@ pub(crate) fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
     let Some(meta) = optional(path, path.symlink_metadata())? else {
         return Ok(None);
     };
-    if meta.is_symlink() || path.canonicalize().map_err(io_error(path))? != path {
+    if meta.is_symlink() || dunce::canonicalize(path).map_err(io_error(path))? != path {
         return Err(invalid(path, "路径越界或存在链接"));
     }
     Ok(Some(meta))
 }
 
 fn apps_dir(home: &Home) -> Result<Option<PathBuf>> {
-    let Some(root) = optional(&home.root, home.root.canonicalize())? else {
+    let Some(root) = optional(&home.root, dunce::canonicalize(&home.root))? else {
         return Ok(None);
     };
     let apps = root.join("apps");
@@ -205,12 +208,18 @@ pub(crate) fn resolve_entry(src: &Path, entry: Option<&str>) -> Result<(String, 
     Ok((program, words.collect()))
 }
 
+// 超长路径可能保留扩展前缀，而较短的来源目录已去掉前缀。
+fn within_source(path: &Path, src: &Path) -> bool {
+    path.ancestors()
+        .any(|ancestor| dunce::simplified(ancestor) == src)
+}
+
 fn prepare_apps(home: &Home, src: &Path) -> Result<PathBuf> {
     // 建目录前检查最近的已存在祖先，避免写入原文件夹或递归复制。
     let root = std::path::absolute(&home.root).map_err(io_error(&home.root))?;
     for ancestor in root.ancestors() {
-        if let Some(existing) = optional(ancestor, ancestor.canonicalize())? {
-            if existing.starts_with(src) {
+        if let Some(existing) = optional(ancestor, dunce::canonicalize(ancestor))? {
+            if within_source(&existing, src) {
                 return Err(invalid(
                     &root,
                     format!("根目录不能位于原文件夹「{}」内", src.display()),
@@ -224,9 +233,11 @@ fn prepare_apps(home: &Home, src: &Path) -> Result<PathBuf> {
 
 pub(crate) fn ensure_apps(root: &Path, src: Option<&Path>) -> Result<PathBuf> {
     fs::create_dir_all(root).map_err(io_error(root))?;
-    let apps = root.canonicalize().map_err(io_error(root))?.join("apps");
+    let apps = dunce::canonicalize(root)
+        .map_err(io_error(root))?
+        .join("apps");
     if let Some(src) = src
-        && apps.starts_with(src)
+        && within_source(&apps, src)
     {
         return Err(invalid(src, "不能在原文件夹内登记软件"));
     }
@@ -293,7 +304,7 @@ fn check_registration_id(home: &Home, path: &Path, id: &str) -> Result<()> {
 }
 
 pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<App> {
-    let src = path.canonicalize().map_err(io_error(path))?;
+    let src = dunce::canonicalize(path).map_err(io_error(path))?;
     if !src.metadata().map_err(io_error(&src))?.is_dir() {
         return Err(invalid(path, "请指定软件所在的文件夹"));
     }

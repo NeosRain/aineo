@@ -22,7 +22,7 @@ pub struct Record {
 }
 
 fn checked_path(home: &Home) -> Result<PathBuf> {
-    let root = home.root.canonicalize().map_err(io_error(&home.root))?;
+    let root = dunce::canonicalize(&home.root).map_err(io_error(&home.root))?;
     let path = root.join("activity.jsonl");
     if checked_child(&path)?.is_some_and(|meta| !meta.is_file()) {
         return Err(invalid(&path, "动态文件必须是普通文件"));
