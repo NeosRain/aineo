@@ -45,6 +45,7 @@ dependencies = [
 name = "aineo-core"
 version = "0.0.1"
 dependencies = [
+ "dunce",
  "hex",
  "pinyin",
  "serde",

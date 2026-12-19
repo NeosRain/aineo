@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+dunce = "1.0.5"
 hex = "0.4.3"
 pinyin = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
