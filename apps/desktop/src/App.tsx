@@ -1,38 +1,58 @@
 import { runState } from "./runState";
 import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { ThemePreference } from "./model/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { SpinButton } from "@fluentui/react-components";
 import { parseValue, validBackupKeep } from "./model/settings";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Add20Regular, Apps20Regular, Bot20Regular, CompassNorthwest20Regular,
-  Grid20Regular, Library20Regular, List20Regular, Search16Regular, Settings20Regular,
+  Add20Regular, Bot20Regular, CompassNorthwest20Regular,
+  Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
 import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
-import { Detail, Icon, RunButton, Status, type Action } from "./Detail";
-import { filterApps, groupByCategory, groupByTags, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, type AppView } from "./model/apps";
+import { Detail, Icon, type Action } from "./Detail";
+import { filterApps, groupByCategory, groupByTags, iconButtonProps, listStatus, pickSelected, type AppView } from "./model/apps";
 import { t } from "./i18n";
 import "./style.css";
 
 const pages = { library: Library20Regular, discover: CompassNorthwest20Regular,
   agent: Bot20Regular, settings: Settings20Regular };
-const modes = { card: Apps20Regular, grid: Grid20Regular, list: List20Regular };
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
-type Prefs = { categories: string[]; backup_keep: number };
+export type Prefs = { categories: string[]; backup_keep: number; theme: ThemePreference };
+type Preferences = { prefs?: Prefs; setPrefs: (prefs: Prefs) => void };
+type Notice = { notify: (message: string) => void };
 
-function Settings({ notify }: { notify: (message: string) => void }) {
+function Titlebar({ notify }: Notice) {
+  async function run(action: "minimize" | "toggleMaximize" | "close") {
+    try {
+      await getCurrentWindow()[action]();
+    } catch (e) {
+      notify(t(action) + t("failure") + " · " + String(e));
+    }
+  }
+  // Tauri 处理拖动区域的双击最大化，按钮不参与拖动。
+  return <header className="titlebar" data-tauri-drag-region="deep">
+    <span className="logo" aria-hidden>ai</span>aineo
+    <div className="captions" data-tauri-drag-region="false">
+      <button {...iconButtonProps("minimize")} onClick={() => run("minimize")}>&#xE921;</button>
+      <button {...iconButtonProps("toggleMaximize")} onClick={() => run("toggleMaximize")}>&#xE922;</button>
+      <button {...iconButtonProps("close")} onClick={() => run("close")}>&#xE8BB;</button>
+    </div>
+  </header>;
+}
+
+function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
   const [info, setInfo] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [prefs, setPrefs] = useState<Prefs>();
   const [prefError, setPrefError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     Promise.all([invoke<string>("home_dir"), getVersion()]).then(setInfo).catch(e => setError(String(e)));
-    invoke<Prefs>("get_prefs").then(setPrefs).catch(e => setPrefError(String(e)));
   }, []);
 
   async function editCategories(action: string, name: string, newName?: string, to?: number) {
@@ -59,9 +79,15 @@ function Settings({ notify }: { notify: (message: string) => void }) {
     }
     setPrefError("");
     if (saving || prefs?.backup_keep === backupKeep) return;
+    await savePreference({ backupKeep });
+  }
+
+  async function savePreference(args: { theme: ThemePreference } | { backupKeep: number }) {
+    const command = "theme" in args ? "set_theme" : "set_prefs";
+    setPrefError("");
     setSaving(true);
     try {
-      setPrefs(await invoke<Prefs>("set_prefs", { backupKeep }));
+      setPrefs(await invoke<Prefs>(command, args));
     } catch (e) {
       setPrefError(String(e));
     } finally {
@@ -70,6 +96,15 @@ function Settings({ notify }: { notify: (message: string) => void }) {
   }
 
   return <div className="preferences"><h1>{t("settings")}</h1>
+    <section><h3>{t("appearance")}</h3>
+      {prefs && <div className="setting-row appearance" role="radiogroup" aria-label={t("appearance")}>
+        {(["system", "light", "dark"] as const).map(theme => <label key={theme}>
+          <input type="radio" name="theme" value={theme} checked={prefs.theme === theme} disabled={saving}
+            onChange={() => savePreference({ theme })}/>{t(theme)}
+        </label>)}
+      </div>}
+    </section>
+    {prefError && <div role="alert">{prefError}</div>}
     <section><h3>{t("backups")}</h3>
       <div className="setting-row">
         <div className="setting-label">{t("backupKeep")}
@@ -77,7 +112,6 @@ function Settings({ notify }: { notify: (message: string) => void }) {
         </div>
         {prefs && <SpinButton aria-label={t("backupKeep")} min={1} max={100} disabled={saving}
           value={prefs.backup_keep} onChange={(_, data) => save(data.displayValue ?? String(data.value))}/>}
-        {prefError && <div role="alert">{prefError}</div>}
       </div>
     </section>
     {prefs && <section><h3>{t("category")}</h3>
@@ -115,15 +149,15 @@ function Settings({ notify }: { notify: (message: string) => void }) {
   </div>;
 }
 
-export function App() {
+export function App({ prefs, setPrefs, themeError }: Preferences & { themeError: string }) {
   const [page, setPage] = useState<Page>("library");
-  const [mode, setMode] = useState(() => loadViewMode());
-  const [categories, setCategories] = useState<string[]>([]);
+  const categories = prefs?.categories ?? [];
   const [byTags, setByTags] = useState(false);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ListView>();
   const [error, setError] = useState("");
-  const [selected, select] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [current, select] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState("");
   const [revision, refresh] = useState(0);
@@ -137,10 +171,20 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
+    if (themeError) notify(themeError);
+  }, [themeError]);
+
+  useEffect(() => {
+    let active = true;
+    invoke<Prefs>("get_prefs").then(p => {
+      if (active) { setPrefs(p); setLoadError(""); }
+    }).catch(e => { if (active) setLoadError(String(e)); });
+    return () => { active = false; };
+  }, [page, revision, setPrefs]);
+
+  useEffect(() => {
     if (page !== "library") return;
     let active = true;
-    invoke<Prefs>("get_prefs").then(p => { if (active) setCategories(p.categories); })
-      .catch(e => { if (active) notify(String(e)); });
     let timer: number;
     async function read() {
       try {
@@ -164,7 +208,7 @@ export function App() {
       const result = action === "launch" || action === "stop" || action === "restart"
         ? await runState(action === "restart" ? "launch" : action, app.id)
         : await invoke(remove ? "uninstall" : action, { id: app.id, purge: action === "purge" });
-      if (remove) select(id => id === app.id ? "" : id);
+      if (remove) setView(old => old && { ...old, apps: old.apps.filter(item => item.id !== app.id) });
       notify(app.name + " · " + (result === false ? t("latest") : t(action) + t("done")));
     } catch (e) {
       notify(t(action) + t("failure") + " · " + String(e));
@@ -174,65 +218,62 @@ export function App() {
     }
   };
 
-  const apps = view?.apps ?? [];
-  const filtered = filterApps(apps, query);
-  return <div className={selected ? "shell split" : "shell"}>
+  const filtered = filterApps(view?.apps ?? [], query);
+  const groups = byTags ? groupByTags(filtered) : groupByCategory(filtered, categories);
+  const visible = groups.flatMap(group => group.apps);
+  const selected = pickSelected(visible, current);
+  useEffect(() => {
+    if (prefs && page === "library") select(selected);
+  }, [prefs, page, selected]);
+
+  return <div className="shell">
+    <Titlebar notify={notify}/>
     <nav>{(Object.keys(pages) as Page[]).map(key => {
       const Glyph = pages[key];
       return <button key={key} {...iconButtonProps(key)} aria-current={page === key}
-        onClick={() => { setPage(key); select(""); }}>
+        onClick={() => { setPage(key); select(null); }}>
         <Glyph/><span>{t(key)}</span>
       </button>;
     })}</nav>
-    <main>
-      {page === "settings" ? <Settings notify={notify}/> : page !== "library" ?
+    <main className={page === "library" ? "library" : undefined}>
+      {page === "settings" ? <>
+        {loadError && <p role="alert">{loadError}</p>}
+        <Settings notify={notify} prefs={prefs} setPrefs={setPrefs}/>
+      </> : page !== "library" ?
         <div className="empty"><PageIcon/><h2>{t(page)}</h2>{t("soon")}</div> : <>
-        <header>
-          <h1>{t("library")} <small>{apps.length} {t("count")}</small></h1>
-          <label className="search"><Search16Regular/><input type="search" placeholder={t("search")}
-            aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/></label>
-          <select aria-label={t("grouping")} value={byTags ? "tags" : "category"}
-            onChange={e => setByTags(e.target.value === "tags")}>
-            <option value="category">{t("byCategory")}</option>
-            <option value="tags">{t("byTags")}</option>
-          </select>
-          <div className="modes">{(Object.keys(modes) as (keyof typeof modes)[]).map(key => {
-            const Glyph = modes[key];
-            return <button key={key} {...iconButtonProps(key)} aria-pressed={mode === key}
-              onClick={() => { setMode(key); saveViewMode(key); }}><Glyph/></button>;
-          })}</div>
-          <button className="primary" onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
-        </header>
-        {error && <p role="alert">{error}</p>}
-        {view?.errors.map(({ folder, reason }) => <p role="alert" key={folder}>{folder} · {reason}</p>)}
-        {!filtered.length && !error && <div className="empty"><Library20Regular/>
+        <div className="sidebar">
+          <div className="search"><Search16Regular/><input type="search" placeholder={t("search")}
+            aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/>
+            <button {...iconButtonProps("byTags")} aria-pressed={byTags}
+              onClick={() => setByTags(!byTags)}><Tag16Regular/></button>
+          </div>
+          <div className="groups">
+            {loadError && <p role="alert">{loadError}</p>}
+            {error && <p role="alert">{error}</p>}
+            {view?.errors.map(({ folder, reason }) => <p role="alert" key={folder}>{folder} · {reason}</p>)}
+            {groups.map(({ tag, apps }, i) => <section key={i + tag}>
+              <h3>{tag}</h3>
+              {apps.map(app => <button key={app.id} className="item" aria-current={selected === app.id}
+                onClick={() => select(app.id)} title={app.name}>
+                <Icon app={app}/>
+                <span className="summary">
+                  <strong>{app.name}</strong>
+                  <small className={app.running ? "running" : undefined}>{listStatus(app)}</small>
+                </span>
+              </button>)}
+            </section>)}
+          </div>
+          <button onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
+        </div>
+        {selected ? <Detail categories={categories} changed={() => refresh(n => n + 1)}
+          key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
+          revision={revision} busy={!!busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}
-        {(byTags ? groupByTags(filtered) : groupByCategory(filtered, categories)).map(({ tag, apps }, i) => <section key={i + tag}>
-          <h3>{tag} <small>{apps.length}</small></h3>
-          <div className={mode}>{apps.map(app => <article key={app.id} aria-current={selected === app.id}>
-            <button className="item" onClick={() => select(app.id)} title={app.name}>
-              <Icon app={app}/>
-              <span className="summary">
-                <strong>{app.name}</strong>
-                {mode === "card" && <span className="description">{app.description}</span>}
-                {mode !== "grid" && <span className={app.external ? "badges external" : "badges"}>
-                  <span className={app.source}>{sourceLabel(app.source)}</span>
-                  {app.version && <span title={app.version}>{app.version}</span>}
-                  {(app.running || mode === "list") && <Status app={app}/>}
-                </span>}
-              </span>
-            </button>
-            {mode !== "grid" && <RunButton app={app} busy={!!busy} act={act}/>}
-          </article>)}</div>
-        </section>)}
       </>}
     </main>
-    {selected && <Detail categories={categories} changed={() => refresh(n => n + 1)} key={selected} id={selected} close={() => select("")} act={act}
-      running={apps.find(app => app.id === selected)?.running} revision={revision}
-      busy={!!busy} notify={notify}/>}
     {adding && <AddDialog close={added => {
       setAdding(false);
-      if (added) { refresh(n => n + 1); notify(t("installed")); setQuery(""); select(""); }
+      if (added) { refresh(n => n + 1); notify(t("installed")); setQuery(""); select(null); }
     }}/>}
     {toast && <div className="toast" role="status">{toast}</div>}
   </div>;
