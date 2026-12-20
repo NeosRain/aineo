@@ -117,12 +117,13 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有三十一个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有三十二个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     for name in [
+        "search_catalog",
         "list_connections",
         "set_app_connection",
         "set_default_connection",
@@ -163,6 +164,7 @@ fn 列出全部工具() {
             matches!(
                 name,
                 "list_apps"
+                    | "search_catalog"
                     | "list_connections"
                     | "test_connection"
                     | "plan_migration"
@@ -504,4 +506,32 @@ key_env="AINEO_TEST_INJECTED"
             .unwrap()
             .contains("fake-value")
     );
+}
+
+#[test]
+fn 搜索软件目录() {
+    // 场景：Agent 只读搜索缓存，标签忽略大小写并叠加主分类，目录里没有安装工具
+    let mut client = Client::connect();
+    let root = client.tmp.path();
+    fs::write(
+        root.join("settings.toml"),
+        "catalog_url='https://127.0.0.1:1/'",
+    )
+    .unwrap();
+    fs::create_dir(root.join("cache")).unwrap();
+    let cache = json!({
+        "version":1,"catalog_url":"https://127.0.0.1:1",
+        "apps":[{"id":"demo","name":"样例","category":"AI","description":"绘图","tags":["Draw"],"repo":"org/tool",
+        "manifest":"apps/demo/aineo.toml","manifest_sha256":"09ffc3831fa7d81837e3a2be4f30348738aeab6d53d936829bd14bb307885c50"}]
+    });
+    fs::write(root.join("cache/catalog.json"), cache.to_string()).unwrap();
+    assert_eq!(
+        client.ok("search_catalog", json!({"query":"draw","category":"AI"}))["apps"][0]["id"],
+        "demo"
+    );
+    assert_eq!(
+        client.ok("search_catalog", json!({"query":"draw","category":"开发"}))["apps"],
+        json!([])
+    );
+    assert!(!client.tmp.path().join("apps").exists());
 }

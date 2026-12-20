@@ -1,5 +1,12 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  catalog:"软件目录", catalogUrl:"目录地址（HTTPS）", catalogSaved:"软件目录地址已保存",
+  catalogHint:"请填写可信目录的 HTTPS 根地址，省略 index.json。",
+  refreshCatalog:"刷新目录", staleCatalog:"目录可能不是最新", retry:"重试", noCatalog:"无法加载软件目录",
+  emptyCatalog:"目录中暂时没有软件", install:"安装", alreadyInstalled:"已安装",
+  installFrom:"将从 GitHub 仓库", latestRelease:"下载最新 Release，按 SHA256 校验清单和下载文件。",
+  installTo:"软件将安装到", installing:"正在下载、校验并安装…", updating:"正在更新…",
+  confirmInstall:"确认安装", allCategories:"全部",
   allSources:"全部", myself:"我自己", allApps:"全部软件", failedOnly:"只看失败",
   moreActivity:"加载更多", allActivity:"查看全部", noActivity:"暂无动态", failed:"失败",
   noReason:"未记录失败原因",

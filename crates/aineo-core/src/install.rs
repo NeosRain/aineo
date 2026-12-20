@@ -28,7 +28,7 @@ pub enum UpdateOutcome {
     UpToDate,
 }
 
-fn repository(spec: &str) -> Option<(&str, &str)> {
+pub(crate) fn repository(spec: &str) -> Option<(&str, &str)> {
     let repo = spec
         .strip_prefix("https://github.com/")
         .or_else(|| spec.strip_prefix("github.com/"))
@@ -179,6 +179,16 @@ fn bundled(payload: &Path) -> Result<Option<Bundled>> {
 }
 
 pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> {
+    install_with_manifest(home, spec, options, None)
+}
+
+// 目录接入声明必须在暂存阶段合入，避免发布后再写清单失败。
+pub(crate) fn install_with_manifest(
+    home: &Home,
+    spec: &str,
+    options: InstallOptions,
+    catalog: Option<Manifest>,
+) -> Result<App> {
     let (repo, name) = repository(spec)
         .ok_or_else(|| invalid(&home.apps_dir(), "GitHub 仓库格式应为 owner/name"))?;
     let id = options.id.unwrap_or_else(|| slugify(name));
@@ -198,6 +208,9 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
                 latest.tag_name.clone(),
                 latest.prepare(repo, stage, options.asset.as_deref(), options.no_verify)?,
             ),
+            None if catalog.is_some() => {
+                return Err(invalid(stage, format!("{repo} 没有可校验的 Release")));
+            }
             None => git::clone(stage, repo)?,
         };
         let entry = match bundled(&payload)? {
@@ -217,7 +230,8 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
                 }
             }
         };
-        let manifest = Manifest {
+        let mut manifest = Manifest {
+            catalog: None,
             tray: false,
             api: None,
             migrate: None,
@@ -237,6 +251,24 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             run: entry.run,
             source,
         };
+        if let Some(m) = catalog {
+            manifest.catalog = Some(id.clone());
+            manifest.config = m.config;
+            manifest.setting = m.setting;
+            manifest.toggle = m.toggle;
+            manifest.action = m.action;
+            manifest.api = m.api;
+            manifest.tray = m.tray;
+            manifest.category = m.category.or(manifest.category);
+            manifest.homepage = m.homepage.or(manifest.homepage);
+            if !m.tags.is_empty() {
+                manifest.tags = m.tags;
+            }
+            if !m.description.is_empty() {
+                manifest.description = m.description;
+            }
+            manifest = manifest.checked(&id).map_err(|e| invalid(&dir, e))?;
+        }
         write_manifest(stage, &manifest)?;
         if has_config_only(&dir)? != reconnect {
             return Err(invalid(&dir, "安装期间软件文件夹发生变化"));
@@ -254,6 +286,25 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
     })
 }
 
+// 发现页与实际更新都只比较 GitHub 返回的标签，不假设版本号格式。
+fn newer_release<'a>(
+    repo: &'a str,
+    tag: &str,
+    dir: &Path,
+) -> Result<Option<(&'a str, release::Release)>> {
+    let (repo, _) = repository(repo).ok_or_else(|| invalid(dir, "清单中的 GitHub 仓库名不合法"))?;
+    let latest = release::latest(repo, dir)?
+        .ok_or_else(|| invalid(dir, format!("{repo} 没有可更新的 Release")))?;
+    Ok((latest.tag_name != tag).then_some((repo, latest)))
+}
+
+pub(crate) fn has_update(app: &App) -> Result<bool> {
+    let Source::GithubRelease { repo, tag, .. } = &app.manifest.source else {
+        return Ok(false);
+    };
+    Ok(newer_release(repo, tag, &app.dir)?.is_some())
+}
+
 pub fn update(home: &Home, id: &str) -> Result<UpdateOutcome> {
     let App { dir, mut manifest } = registry::info(home, id)?;
     match manifest.source {
@@ -266,13 +317,9 @@ pub fn update(home: &Home, id: &str) -> Result<UpdateOutcome> {
         let from = manifest.version.clone();
         match &manifest.source {
             Source::GithubRelease { repo, tag, .. } => {
-                let (repo, _) = repository(repo)
-                    .ok_or_else(|| invalid(&dir, "清单中的 GitHub 仓库名不合法"))?;
-                let latest = release::latest(repo, &dir)?
-                    .ok_or_else(|| invalid(&dir, format!("{repo} 没有可更新的 Release")))?;
-                if latest.tag_name == *tag {
+                let Some((repo, latest)) = newer_release(repo, tag, &dir)? else {
                     return Ok(UpdateOutcome::UpToDate);
-                }
+                };
                 manifest.version = latest.tag_name.clone();
                 manifest.source = latest.prepare(repo, &stage.path, None, false)?;
                 let new = stage.path.join("app");

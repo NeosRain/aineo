@@ -10,8 +10,12 @@ use std::{
 };
 use toml_edit::DocumentMut;
 
+pub const DEFAULT_CATALOG_URL: &str =
+    "https://raw.githubusercontent.com/NeosRain/aineo-catalog/main/";
+
 #[derive(Debug, serde::Serialize)]
 pub struct Prefs {
+    pub catalog_url: String,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
     pub backup_keep: usize,
@@ -85,6 +89,7 @@ fn validate(path: &Path, names: &[String]) -> Result<()> {
 pub fn load(home: &Home) -> Result<Prefs> {
     if !home.root.try_exists().map_err(io_error(&home.root))? {
         return Ok(Prefs {
+            catalog_url: DEFAULT_CATALOG_URL.into(),
             close_to_tray: true,
             start_with_windows: false,
             backup_keep: 10,
@@ -119,7 +124,12 @@ pub fn load(home: &Home) -> Result<Prefs> {
             .as_bool()
             .ok_or_else(|| invalid(&path, format!("偏好「{key}」必须为布尔值"))),
     };
+    let url = match doc.get("catalog_url") {
+        None => DEFAULT_CATALOG_URL,
+        Some(value) => validate_catalog_url(&path, value.as_str().unwrap_or_default())?,
+    };
     Ok(Prefs {
+        catalog_url: url.into(),
         close_to_tray: flag("close_to_tray", true)?,
         start_with_windows: flag("start_with_windows", false)?,
         theme: theme.into(),
@@ -134,15 +144,40 @@ fn validate_theme<'a>(path: &Path, value: Option<&'a str>) -> Result<&'a str> {
     }
 }
 
+fn validate_catalog_url<'a>(path: &Path, url: &'a str) -> Result<&'a str> {
+    if !url.starts_with("https://")
+        || url.contains(['?', '#', '\\'])
+        || !url.parse::<ureq::http::Uri>().is_ok_and(|uri| {
+            uri.host().is_some_and(|h| !h.is_empty())
+                && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
+        })
+    {
+        return Err(invalid(
+            path,
+            "软件目录地址必须使用 https://，不能包含凭据、查询参数或片段",
+        ));
+    }
+    Ok(url)
+}
+
+pub fn set_catalog_url(home: &Home, url: &str) -> Result<Prefs> {
+    validate_catalog_url(&home.root.join("settings.toml"), url)?;
+    set_text(home, "catalog_url", url)
+}
+
 pub fn set_theme(home: &Home, theme: &str) -> Result<Prefs> {
     validate_theme(&home.root.join("settings.toml"), Some(theme))?;
+    set_text(home, "theme", theme)
+}
+
+fn set_text(home: &Home, key: &str, text: &str) -> Result<Prefs> {
     fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
     let (path, mut doc) = document(home)?;
-    let mut value = toml_edit::Value::from(theme);
-    if let Some(old) = doc.get("theme").and_then(|item| item.as_value()) {
+    let mut value = toml_edit::Value::from(text);
+    if let Some(old) = doc.get(key).and_then(|item| item.as_value()) {
         *value.decor_mut() = old.decor().clone();
     }
-    doc["theme"] = toml_edit::value(value);
+    doc[key] = toml_edit::value(value);
     atomic_write(&path, &doc.to_string())?;
     load(home)
 }
@@ -255,6 +290,36 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 目录地址必须https() {
+        // 场景：默认使用官方目录，拒绝非 HTTPS 偏好，手动写入无效地址也报错
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        assert_eq!(
+            load(&home).unwrap().catalog_url,
+            "https://raw.githubusercontent.com/NeosRain/aineo-catalog/main/"
+        );
+        set_catalog_url(&home, "https://example.org/apps/").unwrap();
+        for bad in [
+            "http://example.org/",
+            "https://",
+            "https://user@example.org/",
+        ] {
+            assert!(set_catalog_url(&home, bad).is_err());
+        }
+        assert_eq!(
+            load(&home).unwrap().catalog_url,
+            "https://example.org/apps/"
+        );
+        fs::write(
+            tmp.path().join("settings.toml"),
+            "catalog_url='http://example.org'",
+        )
+        .unwrap();
+        assert!(load(&home).is_err());
+    }
+
     #[test]
     fn 托盘偏好() {
         // 场景：默认关闭窗口到托盘且不开机启动，修改后持久化并同步 Run 项

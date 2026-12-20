@@ -12,6 +12,7 @@ import {
   Add20Regular, Bot20Regular, CompassNorthwest20Regular,
   Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
+import { Discover } from "./Discover";
 import { ActivityPage } from "./Activity";
 import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
@@ -26,7 +27,7 @@ const pages = { library: Library20Regular, discover: CompassNorthwest20Regular,
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
-export type Prefs = { categories: string[]; backup_keep: number; theme: ThemePreference;
+export type Prefs = { catalog_url: string; categories: string[]; backup_keep: number; theme: ThemePreference;
   close_to_tray: boolean; start_with_windows: boolean };
 type Preferences = { prefs?: Prefs; setPrefs: (prefs: Prefs) => void };
 type Notice = { notify: (message: string) => void };
@@ -87,12 +88,14 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
   }
 
   async function savePreference(args: { theme: ThemePreference } | { backupKeep: number }
-    | { closeToTray: boolean; startWithWindows: boolean }) {
-    const command = "theme" in args ? "set_theme" : "backupKeep" in args ? "set_prefs" : "set_tray_prefs";
+    | { catalogUrl: string } | { closeToTray: boolean; startWithWindows: boolean }) {
+    const command = "catalogUrl" in args ? "set_catalog_url"
+      : "theme" in args ? "set_theme" : "backupKeep" in args ? "set_prefs" : "set_tray_prefs";
     setPrefError("");
     setSaving(true);
     try {
       setPrefs(await invoke<Prefs>(command, args));
+      if ("catalogUrl" in args) notify(t("catalogSaved"));
     } catch (e) {
       setPrefError(String(e));
     } finally {
@@ -120,6 +123,17 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
         <Switch aria-label={t("startWithWindows")} checked={prefs.start_with_windows} disabled={saving}
           onChange={(_, data) => savePreference({ closeToTray: prefs.close_to_tray, startWithWindows: data.checked })}/>
       </div>
+    </section>}
+    {prefs && <section><h3>{t("catalog")}</h3>
+      <div className="setting-help">{t("catalogHint")}</div>
+      <form className="metadata catalog-url" key={prefs.catalog_url} onSubmit={e => {
+        e.preventDefault();
+        const catalogUrl = String(new FormData(e.currentTarget).get("url")).trim();
+        void savePreference({ catalogUrl });
+      }}>
+        <input name="url" type="url" aria-label={t("catalogUrl")} required defaultValue={prefs.catalog_url} disabled={saving}/>
+        <button disabled={saving}>{t("save")}</button>
+      </form>
     </section>}
     {prefError && <div role="alert">{prefError}</div>}
     <section><h3>{t("backups")}</h3>
@@ -179,7 +193,6 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [revision, refresh] = useState(0);
   const [takeover, setTakeover] = useState<Takeover>();
   const [toast, notify] = useState("");
-  const PageIcon = pages[page];
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -288,8 +301,15 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
         {error && <p role="alert">{error}</p>}
         <ActivityPage key={activityApp} initialApp={activityApp} apps={view?.apps ?? []}
           open={id => { setQuery(""); select(id); setPage("library"); }}/>
-        </> : page !== "library" ?
-        <div className="empty"><PageIcon/><h2>{t(page)}</h2>{t("soon")}</div> : <>
+        </> : page === "discover" ?
+        <Discover open={(id, message) => {
+          setQuery("");
+          setView(undefined);
+          select(id);
+          setPage("library");
+          refresh(n => n + 1);
+          notify(message);
+        }}/> : <>
         <div className="sidebar">
           <div className="search"><Search16Regular/><input type="search" placeholder={t("search")}
             aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/>

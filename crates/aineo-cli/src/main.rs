@@ -4,7 +4,7 @@ mod api;
 use aineo_core::{
     action,
     activity::{self, Source},
-    backup, guide,
+    backup, catalog, guide,
     home::{Home, resolve_home},
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
@@ -35,7 +35,27 @@ enum TrayCommand {
 }
 
 #[derive(Subcommand)]
+enum Catalog {
+    /// 校验清单并写入 index.json
+    Build { dir: PathBuf },
+    /// 校验目录中的软件清单
+    Check { dir: PathBuf },
+    /// 显示软件目录和本机状态
+    List {
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 校验目录清单并安装最新 Release
+    Install { id: String },
+}
+
+#[derive(Subcommand)]
 enum Command {
+    /// 软件目录
+    #[command(subcommand)]
+    Catalog(Catalog),
     /// 查看最近动态
     Activity {
         #[arg(long)]
@@ -259,6 +279,48 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Catalog(action) => match action {
+            Catalog::Build { dir } => {
+                catalog::write_index(&dir)?;
+                println!("已生成目录索引「{}」", dir.join("index.json").display());
+            }
+            Catalog::Check { dir } => {
+                catalog::check(&dir)?;
+                println!("目录校验通过");
+            }
+            Catalog::List { refresh, json } => {
+                let list = catalog::list_with_refresh(&home, refresh)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&list)?);
+                } else {
+                    if list.stale {
+                        eprintln!("目录可能不是最新");
+                    }
+                    for error in list.errors {
+                        eprintln!("{}：{}", error.folder, error.reason);
+                    }
+                    for app in list.apps {
+                        let state = match app.status {
+                            catalog::Status::Available => "未安装",
+                            catalog::Status::Installed => "已安装",
+                            catalog::Status::Updatable => "可更新",
+                        };
+                        let item = app.entry;
+                        println!("{}  {}  {}  {}", item.id, item.name, item.repo, state);
+                    }
+                }
+            }
+            Catalog::Install { id } => {
+                let app = activity::record_app(
+                    &home,
+                    Some(id.clone()),
+                    "install",
+                    catalog::install(&home, &id),
+                )?;
+                println!("已安装：{} {}", app.manifest.id, app.manifest.version);
+                show_install(&app);
+            }
+        },
         Command::Activity {
             app,
             agent,
