@@ -117,11 +117,11 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有三十个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有三十一个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 30);
+    assert_eq!(tools.len(), 31);
     for name in [
         "list_connections",
         "set_app_connection",
@@ -152,6 +152,7 @@ fn 列出全部工具() {
         "set_toggle",
         "run_action",
         "create_app",
+        "get_tray_menu",
         "get_integration_guide",
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
@@ -172,6 +173,7 @@ fn 列出全部工具() {
                     | "get_settings"
                     | "read_config"
                     | "list_backups"
+                    | "get_tray_menu"
                     | "get_integration_guide"
             )
         );
@@ -179,6 +181,13 @@ fn 列出全部工具() {
             assert_eq!(tool["annotations"]["destructiveHint"], true);
         }
     }
+}
+
+#[test]
+fn 读取托盘菜单() {
+    // 场景：Agent 读取空根目录的托盘菜单，应返回空数组
+    let mut client = Client::connect();
+    assert_eq!(client.ok("get_tray_menu", json!({})), json!([]));
 }
 
 #[test]

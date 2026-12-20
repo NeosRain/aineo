@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tray: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api: Option<Api>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +133,7 @@ impl Manifest {
             let names = api.names();
             for (i, name) in names.iter().enumerate() {
                 if name.trim().is_empty()
+                    || (manifest.tray && name.eq_ignore_ascii_case("AINEO_TRAY"))
                     || name.contains(['=', '\0'])
                     || names[..i].iter().any(|v| v.eq_ignore_ascii_case(name))
                 {

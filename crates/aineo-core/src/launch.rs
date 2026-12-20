@@ -92,7 +92,7 @@ fn rotate(logs: &Path) -> Result<File> {
 }
 
 // 原地登记的 cwd 是绝对路径，拷贝登记的 cwd 相对于软件文件夹。
-fn find_program(id: &str, cwd: &Path, run: &Run) -> Result<Option<PathBuf>> {
+pub(crate) fn find_program(id: &str, cwd: &Path, run: &Run) -> Result<Option<PathBuf>> {
     let local = cwd.join(&run.program);
     if local
         .try_exists()
@@ -151,6 +151,9 @@ pub fn launch(home: &Home, id: &str, mode: Mode) -> Result<Launched> {
     let vars = crate::api::launch_env(home, crate::api::secrets(home).as_ref(), &app.manifest)?;
     let injected = !vars.is_empty();
     command.envs(vars);
+    if app.manifest.tray {
+        command.env("AINEO_TRAY", "1");
+    }
     let program = Path::new(command.get_program()).to_owned();
     let launch_error = |e| invalid(&program, format!("软件「{id}」启动失败：{e}"));
     if let Mode::Wait = mode {

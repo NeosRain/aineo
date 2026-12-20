@@ -1,4 +1,21 @@
 #[test]
+fn 打印托盘菜单() {
+    // 场景：CLI 打印托盘模型，未适配软件的操作禁用
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("aineo.toml"),"id='demo'\nname='样例'\n[run]\nprogram='demo.exe'\ncwd='app'\n[source]\nkind='copy'\n[[action]]\nid='reset'\nlabel='重置'\nargs=['--reset']").unwrap();
+    let output = aineo(tmp.path(), &["tray"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let menu: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(menu[0]["name"], "样例（未适配）");
+    assert_eq!(menu[0]["items"][1]["enabled"], false);
+}
+#[test]
 fn 设置主题偏好() {
     // 场景：通过 CLI 设置深色后，再次查看偏好仍显示深色（issue #006）
     let tmp = tempfile::tempdir().unwrap();

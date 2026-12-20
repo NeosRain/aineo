@@ -206,6 +206,7 @@ controls=["process"]
         running: Cell<bool>,
         enabled: Cell<bool>,
         denied: bool,
+        pub run: std::cell::RefCell<Option<(String, String)>>,
     }
     impl Fake {
         pub fn new(on: bool, denied: bool) -> Self {
@@ -214,6 +215,7 @@ controls=["process"]
                 running: Cell::new(on),
                 enabled: Cell::new(on),
                 denied,
+                run: Default::default(),
             }
         }
         pub fn running_at(exe: PathBuf) -> Self {
@@ -242,7 +244,13 @@ controls=["process"]
         fn enabled(&self, _: &Autostart) -> Result<bool> {
             Ok(self.enabled.get())
         }
-        fn enable(&self, _: &Autostart, on: bool, _: &str) -> Result<()> {
+        fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()> {
+            if let Autostart::RunKey(name) = source {
+                if self.denied {
+                    return Err(invalid(Path::new(name), "拒绝访问"));
+                }
+                self.run.replace(on.then(|| (name.clone(), command.into())));
+            }
             self.enabled.set(on);
             Ok(())
         }

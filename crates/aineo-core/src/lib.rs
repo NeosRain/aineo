@@ -20,6 +20,7 @@ pub mod registry;
 pub mod scaffold;
 pub mod settings;
 pub mod toggle;
+pub mod tray;
 
 /// 当前版本号，与工作区 Cargo.toml 一致。
 pub fn version() -> &'static str {

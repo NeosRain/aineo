@@ -3,6 +3,7 @@
 
 mod api;
 mod connections;
+mod tray;
 
 use aineo_core::{
     action,
@@ -348,9 +349,14 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(home)
+        .setup(tray::setup)
+        .on_window_event(tray::window_event)
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             home_dir,
+            tray::set_tray_prefs,
+            tray::fold_status,
+            tray::set_fold,
             connections::list_connections,
             connections::add_connection,
             connections::update_connection,

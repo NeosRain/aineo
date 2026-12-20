@@ -14,6 +14,20 @@
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
+## 托盘托管
+
+清单写 `tray = true`，程序检测到环境变量 `AINEO_TRAY=1` 就不建托盘图标；托盘里要的功能用 `[[toggle]]`、`[[setting]]`、`[[action]]` 声明。
+
+把 `tray = true` 放在第一个表头之前，仅在软件已实现判断时启用。省略时默认关闭。aineo 仅为自己启动的这个软件进程设置变量，外部双击或系统自启的实例拿不到这次注入，照常显示自己的图标。避免把 API 变量重命名为 `AINEO_TRAY`。
+
+- AutoHotkey v2 可在启动时写 `A_IconHidden := EnvGet("AINEO_TRAY") = "1"`。
+- Python 导入 os 后用 `if os.getenv("AINEO_TRAY") != "1": create_tray_icon()`。
+- C++/Qt 用 `if (qgetenv("AINEO_TRAY") != "1") trayIcon.show();`。
+
+用 `aineo tray` 或 MCP 的 `get_tray_menu` 查看菜单。运行中或有开关、操作的软件会列出。布尔设置项显示为勾选项，select 显示为单选子菜单。未适配软件仅可启动、停止或打开详情。
+
+Windows 11 上，未适配软件可在详情页选择「收进托盘溢出区」，默认关闭。经用户同意后也可用 `aineo tray fold <id> on` 开启，`aineo tray fold <id> off` 恢复。需要 Windows 已为入口程序记录托盘图标偏好。原值保存在 `apps/<id>/tray.json`，卸载 aineo 时两种模式都会先恢复。
+
 ## 接入 API 连接
 
 在 aineo.toml 加 `[api]`，软件读 `AINEO_API_BASE`/`AINEO_API_KEY`/`AINEO_API_MODEL` 即可。

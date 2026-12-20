@@ -4,6 +4,8 @@
 
 可选的 `[[config]]`、`[[setting]]`、`[[toggle]]` 和 `[[action]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。
 
+可选顶层字段 `tray` 默认为 `false`。支持[托盘托管](integration.md#托盘托管)的软件可声明 `tray = true`，由软件自行响应 `AINEO_TRAY=1`。
+
 ## 原地登记
 
 `aineo register <路径>` 默认只创建清单。下面是 `apps/hotkeyhint/aineo.toml` 的 Windows 示例，TOML 单引号字符串里的反斜杠按原样读取。
@@ -16,6 +18,7 @@ description = ""
 category = "系统工具"
 tags = ["键盘", "快捷键"]
 homepage = "https://example.org/hotkeyhint"
+# tray = true  # 仅在软件支持托盘托管时启用
 
 [run]
 program = "HotkeyHint.exe"

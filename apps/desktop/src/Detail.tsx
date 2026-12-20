@@ -1,7 +1,7 @@
 import { runState } from "./runState";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
+import { Switch, Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
 import {
   Folder16Regular, MoreHorizontal20Regular,
   Play16Regular, Stop16Regular,
@@ -16,7 +16,7 @@ const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
 type Removal = "uninstall" | "purge";
 export type Action = (app: AppView, action: "launch" | "stop" | "restart" | "update" | Removal) => void;
 type AppDetail = AppView & {
-  dir: string; program: string; args: string[]; cwd: string; logs: string[];
+  tray: boolean; dir: string; program: string; args: string[]; cwd: string; logs: string[];
   source_location: { Url: string } | { Folder: string };
 };
 
@@ -43,6 +43,48 @@ function Logs({ text }: { text: string }) {
   return <pre ref={ref} onScroll={({ currentTarget: el }) => {
     follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
   }}>{text || t("noLogs")}</pre>;
+}
+
+type FoldStatus = { folded: boolean; reason: string | null };
+
+function FoldSwitch({ id, busy, running }: { id: string; busy: boolean; running: boolean }) {
+  const [status, setStatus] = useState<FoldStatus>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (saving) return;
+    let active = true;
+    invoke<FoldStatus>("fold_status", { id }).then(result => {
+      if (active) setStatus(result);
+    }).catch(e => {
+      if (active) setStatus({ folded: false, reason: String(e) });
+    });
+    return () => { active = false; };
+  }, [id, running, saving]);
+
+  async function save(on: boolean) {
+    setSaving(true);
+    setError("");
+    try {
+      await invoke("set_fold", { id, on });
+      setStatus({ folded: on, reason: null });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section><h3>{t("tray")}</h3>
+    <div className="panel setting-row">
+      <div className="setting-label">{t("fold")}
+        {status?.reason && <div className="setting-help">{status.reason}</div>}
+      </div>
+      <Switch aria-label={t("fold")} checked={status?.folded ?? false}
+        disabled={busy || saving || !status || !!status.reason} onChange={(_, data) => save(data.checked)}/>
+      {error && <div role="alert">{error}</div>}
+    </div>
+  </section>;
 }
 
 export function Detail({ categories, changed, id, busy, act, running, revision, notify }: {
@@ -128,6 +170,7 @@ export function Detail({ categories, changed, id, busy, act, running, revision, 
         <SoftwareSettings id={id} busy={busy} revision={revision} running={app.running}
           notify={notify} restart={() => act(app, "restart")}/>
       </Suspense>
+      {!app.tray && app.program && <FoldSwitch id={id} busy={busy} running={app.running}/>}
       <section><h3>{t("location")}</h3>
         <div className="panel setting-row">
           <span className="setting-label">{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}</span>

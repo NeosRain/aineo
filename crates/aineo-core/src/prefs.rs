@@ -12,6 +12,8 @@ use toml_edit::DocumentMut;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Prefs {
+    pub close_to_tray: bool,
+    pub start_with_windows: bool,
     pub backup_keep: usize,
     pub theme: String,
     pub categories: Vec<String>,
@@ -33,6 +35,40 @@ fn document(home: &Home) -> Result<(PathBuf, DocumentMut)> {
     };
     Ok((path, doc))
 }
+pub fn set_tray(
+    home: &Home,
+    host: &dyn crate::toggle::Host,
+    exe: &Path,
+    close: bool,
+    start: bool,
+) -> Result<Prefs> {
+    let old = load(home)?;
+    fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
+    let (path, mut doc) = document(home)?;
+    let original = doc.to_string();
+    for (key, on) in [("close_to_tray", close), ("start_with_windows", start)] {
+        let mut value = toml_edit::Value::from(on);
+        if let Some(old) = doc.get(key).and_then(|item| item.as_value()) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        doc[key] = toml_edit::value(value);
+    }
+    atomic_write(&path, &doc.to_string())?;
+    if old.start_with_windows != start {
+        let source = crate::manifest::Autostart::RunKey("aineo".into());
+        let cmd = format!(r#""{}" --tray"#, exe.display());
+        if let Err(e) = host.enable(&source, start, &cmd) {
+            atomic_write(&path, &original).map_err(|rollback| {
+                invalid(
+                    &path,
+                    format!("更新 aineo 自启失败：{e}；恢复偏好失败：{rollback}"),
+                )
+            })?;
+            return Err(invalid(&path, format!("更新 aineo 自启失败：{e}")));
+        }
+    }
+    load(home)
+}
 fn defaults() -> Vec<String> {
     ["AI", "硬件", "系统工具", "媒体", "开发", "其他"]
         .map(String::from)
@@ -49,6 +85,8 @@ fn validate(path: &Path, names: &[String]) -> Result<()> {
 pub fn load(home: &Home) -> Result<Prefs> {
     if !home.root.try_exists().map_err(io_error(&home.root))? {
         return Ok(Prefs {
+            close_to_tray: true,
+            start_with_windows: false,
             backup_keep: 10,
             theme: "system".into(),
             categories: defaults(),
@@ -75,7 +113,15 @@ pub fn load(home: &Home) -> Result<Prefs> {
         None => "system",
         Some(value) => validate_theme(&path, value.as_str())?,
     };
+    let flag = |key: &str, default| match doc.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid(&path, format!("偏好「{key}」必须为布尔值"))),
+    };
     Ok(Prefs {
+        close_to_tray: flag("close_to_tray", true)?,
+        start_with_windows: flag("start_with_windows", false)?,
         theme: theme.into(),
         backup_keep,
         categories,
@@ -205,6 +251,39 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 托盘偏好() {
+        // 场景：默认关闭窗口到托盘且不开机启动，修改后持久化并同步 Run 项
+        let tmp = tempfile::tempdir().unwrap();
+        let h = Home::new(tmp.path());
+        let host = crate::toggle::tests::Fake::new(false, false);
+        let exe = Path::new(r"C:\A B\aineo.exe");
+        let p = load(&h).unwrap();
+        assert!(p.close_to_tray && !p.start_with_windows);
+        set_tray(&h, &host, exe, false, true).unwrap();
+        let p = load(&h).unwrap();
+        assert!(!p.close_to_tray && p.start_with_windows);
+        assert_eq!(
+            *host.run.borrow(),
+            Some(("aineo".into(), r#""C:\A B\aineo.exe" --tray"#.into()))
+        );
+        set_tray(&h, &host, exe, true, false).unwrap();
+        assert!(host.run.borrow().is_none());
+        assert!(!load(&h).unwrap().start_with_windows);
+    }
+    #[test]
+    fn 自启写入被拒时保留原偏好() {
+        // 场景：Run 项写入失败，原有主题、注释和托盘偏好保持不变
+        let tmp = tempfile::tempdir().unwrap();
+        let h = Home::new(tmp.path());
+        let path = tmp.path().join("settings.toml");
+        let original = "theme='dark' # 外观\nclose_to_tray=true\n";
+        fs::write(&path, original).unwrap();
+        let host = crate::toggle::tests::Fake::new(false, true);
+        assert!(set_tray(&h, &host, Path::new("aineo.exe"), false, true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(host.run.borrow().is_none());
+    }
     #[test]
     fn 主题偏好默认跟随系统并可保存() {
         // 场景：缺少主题时跟随系统，保存主题后重读，保留其他字段和注释（issue #006）

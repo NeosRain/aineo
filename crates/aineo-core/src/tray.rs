@@ -1,0 +1,176 @@
+//! 桌面、CLI 和 MCP 共用的托盘菜单。
+mod fold;
+pub use fold::*;
+#[cfg(test)]
+pub(crate) mod tests;
+use crate::{
+    home::Home,
+    launch,
+    manifest::Kind,
+    registry::{self, Result},
+    settings, toggle,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Serialize)]
+pub struct TrayApp {
+    pub id: String,
+    pub name: String,
+    pub adapted: bool,
+    pub running: bool,
+    pub items: Vec<Item>,
+}
+#[derive(Serialize)]
+pub struct Item {
+    pub label: String,
+    pub enabled: bool,
+    #[serde(flatten)]
+    pub kind: ItemKind,
+}
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ItemKind {
+    Launch,
+    Stop,
+    Toggle {
+        key: String,
+        checked: bool,
+    },
+    Bool {
+        key: String,
+        checked: bool,
+    },
+    Select {
+        key: String,
+        options: Vec<OptionItem>,
+    },
+    Action {
+        key: String,
+    },
+    Detail,
+}
+#[derive(Serialize)]
+pub struct OptionItem {
+    pub label: String,
+    pub value: Value,
+    pub checked: bool,
+}
+
+pub fn menu(home: &Home) -> Vec<TrayApp> {
+    menu_with_host(home, &toggle::SystemHost)
+}
+pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
+    let scan = registry::scan(home);
+    for e in scan.errors {
+        eprintln!("托盘跳过软件「{}」：{}", e.folder, e.reason);
+    }
+    let mut apps = vec![];
+    for app in scan.apps {
+        let m = app.manifest;
+        let id = m.id;
+        let running = match launch::try_status_with_host(home, host, &id) {
+            Ok(s) => s.is_running(),
+            Err(e) => {
+                eprintln!("无法查询软件「{id}」的运行状态：{e}");
+                false
+            }
+        };
+        if !running && m.toggle.is_empty() && m.action.is_empty() {
+            continue;
+        }
+        let adapted = m.tray;
+        let name = if adapted {
+            m.name
+        } else {
+            format!("{}（未适配）", m.name)
+        };
+        let mut items = vec![Item {
+            label: if running { "停止" } else { "启动" }.into(),
+            enabled: true,
+            kind: if running {
+                ItemKind::Stop
+            } else {
+                ItemKind::Launch
+            },
+        }];
+        match settings::describe_with_host(home, host, &id) {
+            Ok(view) => append_features(&mut items, view, adapted, &id),
+            Err(e) => eprintln!("无法读取软件「{id}」的托盘功能：{e}"),
+        }
+        items.push(Item {
+            label: "打开详情".into(),
+            enabled: true,
+            kind: ItemKind::Detail,
+        });
+        apps.push(TrayApp {
+            id,
+            name,
+            adapted,
+            running,
+            items,
+        });
+    }
+    apps
+}
+
+fn append_features(items: &mut Vec<Item>, view: settings::AppSettings, enabled: bool, id: &str) {
+    let mut add = |label, kind| {
+        items.push(Item {
+            label,
+            kind,
+            enabled,
+        })
+    };
+    for t in view.toggles {
+        for e in t.parts.iter().filter_map(|p| p.error.as_ref()) {
+            eprintln!("软件「{id}」开关「{}」：{e}", t.label);
+        }
+        let label = if t.state == "mixed" {
+            format!("{}（部分开启）", t.label)
+        } else {
+            t.label
+        };
+        add(
+            label,
+            ItemKind::Toggle {
+                key: t.id,
+                checked: t.state == "on",
+            },
+        );
+    }
+    for c in view.configs {
+        if let Some(e) = c.error {
+            eprintln!("软件「{id}」配置「{}」：{e}", c.path.display());
+        }
+        for s in c.settings {
+            let key = s.id;
+            let kind = match s.kind {
+                Kind::Bool => ItemKind::Bool {
+                    key,
+                    checked: s.value == true,
+                },
+                Kind::Select => {
+                    // 与详情页一样，选项值重复时只勾选最先匹配的一个。
+                    let current = s.options.iter().position(|o| o.value == s.value);
+                    let options = s
+                        .options
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, o)| OptionItem {
+                            label: o.label,
+                            checked: Some(index) == current,
+                            value: o.value,
+                        })
+                        .collect();
+                    ItemKind::Select { key, options }
+                }
+                _ => continue,
+            };
+            add(s.label, kind);
+        }
+    }
+    for a in view.actions {
+        add(a.label, ItemKind::Action { key: a.id });
+    }
+}
