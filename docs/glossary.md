@@ -38,3 +38,4 @@
 | 凭据管理器 | Windows 自带的加密凭据存储，存 key 的唯一位置 | `Secrets` / `KeyringSecrets` | 钥匙串 |
 | 托盘托管 | 适配的软件从 aineo 启动时不建自己的托盘图标，功能放进 aineo 托盘菜单 | `tray = true` / `AINEO_TRAY` | 寄生 |
 | 收进溢出区 | 把未适配软件的托盘图标移到 Windows 托盘的「^」溢出区 | `fold` | 隐藏图标 |
+| 接管自启 | 一次提权把软件的开机自启换成 aineo 的计划任务，以后开关免提权 | `takeover` | 搬自启 |

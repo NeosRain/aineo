@@ -6,3 +6,5 @@
 - 模块：crates/aineo-core/src/toggle.rs、toggle/system.rs、migrate（\aineo\<id> 任务）
 - 根因：普通权限进程不能修改最高权限的计划任务；开关先做了能做的步骤，没有事先确认每一步都做得了
 - 关联：#007
+
+修复：7d43de0 · 测试：aineo_core::toggle::tests::最高权限任务先查后做、中途失败回退、接管自启一次提权、接管后开关免提权 · 版本：main

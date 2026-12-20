@@ -6,3 +6,5 @@
 - 模块：crates/aineo-core/src/toggle/system.rs `execute`（migrate、tray 也复用）
 - 根因：schtasks/reg/taskkill 用 OEM 代码页（GBK）输出，代码按 UTF-8 `from_utf8_lossy` 解码
 - 关联：#008
+
+修复：7d43de0 · 测试：aineo_core::oem::tests::按OEM代码页解码 · 版本：main
