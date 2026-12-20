@@ -8,6 +8,7 @@ import {
   Play16Regular, Stop16Regular,
 } from "@fluentui/react-icons";
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
+import { updateTarget, type AppUpdate } from "./model/updates";
 import { t } from "./i18n";
 import { Migration } from "./Migration";
 import { Timeline } from "./Activity";
@@ -89,7 +90,8 @@ function FoldSwitch({ id, busy, running }: { id: string; busy: boolean; running:
   </section>;
 }
 
-export function Detail({ showActivity, takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+export function Detail({ updates, showActivity, takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+  updates: AppUpdate[];
   showActivity: () => void;
   takeover?: Takeover; setTakeover: (value?: Takeover) => void;
   categories: string[]; changed: () => void;
@@ -133,6 +135,7 @@ export function Detail({ showActivity, takeover, setTakeover, categories, change
     } catch (e) { notify(String(e)); }
     finally { setSaving(false); }
   }
+  const target = app?.source === "github-release" && updateTarget(updates, app.id, app.version);
   const homepage = homepageLabel(app?.homepage);
   const local = app?.source === "local";
   const copy = app?.source === "copy";
@@ -150,6 +153,7 @@ export function Detail({ showActivity, takeover, setTakeover, categories, change
             <span className={app.running ? "running" : undefined}>{statusLabel(app)}</span>
           </div>
         </div>
+        {target && <button disabled={busy} onClick={() => act(app, "update")}>{t("updateTo")}{target}</button>}
         <RunButton app={app} act={act} busy={busy}/>
         <Menu>
           <MenuTrigger disableButtonEnhancement>

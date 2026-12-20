@@ -21,11 +21,13 @@ mod oem;
 pub mod prefs;
 pub mod registry;
 pub mod scaffold;
+pub mod self_update;
 pub mod settings;
 #[cfg(any(windows, test))]
 pub mod setup;
 pub mod toggle;
 pub mod tray;
+pub mod updates;
 
 /// 当前版本号，与工作区 Cargo.toml 一致。
 pub fn version() -> &'static str {

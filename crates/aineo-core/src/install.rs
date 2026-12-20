@@ -299,10 +299,20 @@ fn newer_release<'a>(
 }
 
 pub(crate) fn has_update(app: &App) -> Result<bool> {
+    Ok(update_tag(app)?.is_some())
+}
+
+pub(crate) fn update_tag(app: &App) -> Result<Option<String>> {
     let Source::GithubRelease { repo, tag, .. } = &app.manifest.source else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(newer_release(repo, tag, &app.dir)?.is_some())
+    Ok(newer_release(repo, tag, &app.dir)?.map(|(_, latest)| latest.tag_name))
+}
+
+pub(crate) fn latest_tag(repo: &str, dir: &Path) -> Result<String> {
+    release::latest(repo, dir)?
+        .map(|latest| latest.tag_name)
+        .ok_or_else(|| invalid(dir, format!("{repo} 没有可更新的 Release")))
 }
 
 pub fn update(home: &Home, id: &str) -> Result<UpdateOutcome> {

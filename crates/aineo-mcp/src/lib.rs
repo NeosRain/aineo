@@ -50,6 +50,12 @@ impl ServerHandler for Server {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CheckUpdates {
+    /// 强制刷新，不复用今天的缓存。
+    refresh: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct SearchCatalog {
     query: Option<String>,
     category: Option<String>,
@@ -254,6 +260,23 @@ struct AppConnection {
 
 #[tool_router]
 impl Server {
+    #[tool(
+        description = "检查 GitHub Release 软件和 aineo 的更新，只列出版本变化，不安装",
+        annotations(read_only_hint = true)
+    )]
+    async fn check_updates(
+        &self,
+        Parameters(args): Parameters<CheckUpdates>,
+    ) -> Result<String, String> {
+        self.read(move |home| {
+            Ok(json!(aineo_core::updates::check(
+                home,
+                args.refresh.unwrap_or(false)
+            )?))
+        })
+        .await
+    }
+
     #[tool(
         description = "按关键词和主分类搜索软件目录，返回 GitHub 仓库与安装参数",
         annotations(read_only_hint = true)

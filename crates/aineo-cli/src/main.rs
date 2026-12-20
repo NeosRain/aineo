@@ -176,6 +176,9 @@ enum Command {
     Prefs {
         #[arg(long)]
         backup_keep: Option<usize>,
+        /// 每日首次打开桌面时检查更新
+        #[arg(long, value_parser = ["on", "off"])]
+        auto_update_check: Option<String>,
         /// 界面主题（跟随系统、浅色、深色）
         #[arg(long, value_parser = ["system", "light", "dark"])]
         theme: Option<String>,
@@ -200,6 +203,16 @@ enum Command {
     },
     /// 更新从 GitHub 安装的软件
     Update { id: String },
+    /// 在当前命令退出后更新 aineo 自身
+    SelfUpdate,
+    /// 检查 GitHub Release 软件和 aineo 的更新
+    Outdated {
+        /// 忽略当天的检查缓存
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// 列出已登记的软件
     List {
         #[arg(long)]
@@ -571,7 +584,15 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             println!("已新建：{}  {}", app.manifest.id, app.dir.display());
         }
         Command::Guide => print!("{}", guide::GUIDE),
-        Command::Prefs { backup_keep, theme } => {
+        Command::Prefs {
+            backup_keep,
+            theme,
+            auto_update_check,
+        } => {
+            if let Some(state) = auto_update_check {
+                prefs::set_auto_update_check(&home, state == "on")?;
+                println!("auto_update_check = {state}");
+            }
             if let Some(n) = backup_keep {
                 prefs::set_backup_keep(&home, n)?;
             }
@@ -607,6 +628,29 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             println!("已安装：{} {}", app.manifest.id, app.manifest.version);
             show_install(&app);
+        }
+        Command::SelfUpdate => {
+            aineo_core::self_update::start(&home, false)?;
+            println!("aineo 将在后台更新，请在 60 秒内退出同目录的桌面和 MCP 服务。");
+        }
+        Command::Outdated { refresh, json } => {
+            let report = aineo_core::updates::check(&home, refresh)?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                if report.apps.is_empty() && report.aineo.is_none() && report.error.is_none() {
+                    println!("已是最新版本");
+                }
+                for app in report.apps {
+                    println!("{}  {} → {}", app.id, app.from, app.to);
+                }
+                if let Some(item) = report.aineo {
+                    println!("aineo  {} → {}", item.current, item.latest);
+                }
+                if let Some(error) = report.error {
+                    eprintln!("部分更新检查失败，已保留上次结果：{error}");
+                }
+            }
         }
         Command::Update { id } => {
             match activity::record_result(&home, &id, "update", install::update(&home, &id))? {

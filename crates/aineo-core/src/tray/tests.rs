@@ -1,4 +1,11 @@
 use super::*;
+
+#[test]
+fn 托盘显示更新数() {
+    // 场景：软件和 aineo 合计有两个更新，菜单顶部提示总数，没有则隐藏。
+    assert_eq!(update_label(2).as_deref(), Some("有 2 个更新"));
+    assert_eq!(update_label(0), None);
+}
 use crate::{
     fixtures::*,
     launch,
