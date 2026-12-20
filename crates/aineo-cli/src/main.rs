@@ -112,6 +112,9 @@ enum Command {
     Prefs {
         #[arg(long)]
         backup_keep: Option<usize>,
+        /// 界面主题（跟随系统、浅色、深色）
+        #[arg(long, value_parser = ["system", "light", "dark"])]
+        theme: Option<String>,
     },
     /// 通过标准输入输出运行 MCP Server
     Mcp,
@@ -371,12 +374,16 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             println!("已新建：{}  {}", app.manifest.id, app.dir.display());
         }
         Command::Guide => print!("{}", guide::GUIDE),
-        Command::Prefs { backup_keep } => {
-            let p = match backup_keep {
-                Some(n) => prefs::set_backup_keep(&home, n)?,
+        Command::Prefs { backup_keep, theme } => {
+            if let Some(n) = backup_keep {
+                prefs::set_backup_keep(&home, n)?;
+            }
+            let p = match theme {
+                Some(theme) => prefs::set_theme(&home, &theme)?,
                 None => prefs::load(&home)?,
             };
             println!("backup_keep = {}", p.backup_keep);
+            println!("theme = {}", p.theme);
         }
         Command::Mcp => tokio::runtime::Runtime::new()?.block_on(aineo_mcp::serve(home))?,
         Command::Install {

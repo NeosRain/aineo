@@ -18,9 +18,17 @@ export function iconButtonProps(key: MessageKey) {
   return { title: name, "aria-label": name };
 }
 
+export function pickSelected(apps: AppView[], current: string | null): string | null {
+  return apps.some(app => app.id === current) ? current : apps[0]?.id ?? null;
+}
+
 export function statusLabel(app: AppView) {
   if (!app.running) return t("stopped");
   return t("running") + (app.external ? t("external") : "");
+}
+
+export function listStatus(app: AppView) {
+  return app.running ? statusLabel(app) : sourceLabel(app.source) + " · " + statusLabel(app);
 }
 
 export function groupByCategory(apps: AppView[], categories: string[]) {
@@ -47,24 +55,11 @@ export function groupByTags(apps: AppView[]) {
   return result.sort((a, b) => Number(a.tag === last) - Number(b.tag === last));
 }
 
-
 export function filterApps(apps: AppView[], query: string) {
   const term = query.trim().toLowerCase();
   return apps.filter(app =>
     [app.name, app.id, app.description, app.category ?? "", ...app.tags].some(value => value.toLowerCase().includes(term))
   );
-}
-
-export type ViewMode = "card" | "grid" | "list";
-const modeKey = "aineo.viewMode";
-
-export function loadViewMode(storage: Pick<Storage, "getItem"> = localStorage): ViewMode {
-  const mode = storage.getItem(modeKey);
-  return mode === "grid" || mode === "list" ? mode : "card";
-}
-
-export function saveViewMode(mode: ViewMode, storage: Pick<Storage, "setItem"> = localStorage) {
-  storage.setItem(modeKey, mode);
 }
 
 const colors = [

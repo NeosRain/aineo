@@ -164,40 +164,48 @@ export default function SoftwareSettings({ id, revision, running, busy, notify, 
     {error && <p role="alert">{error}</p>}
     {writeError && <p role="alert">{writeError}</p>}
     {shown.includes("toggles") && <section><h3>{t("toggles")}</h3>
-      {view.toggles.map(toggle => {
-        const { checked, mixed } = toggleState(toggle.state);
-        return <div className="setting-row" key={toggle.id}>
-          <Label item={toggle}/>
-          {mixed && <span className="mixed-label">{t("mixed")}</span>}
-          <Switch aria-label={toggle.label} checked={checked} disabled={disabled}
-            input={mixed ? { role: "checkbox", "aria-checked": "mixed" } : {}}
-            indicator={{ className: mixed ? "mixed-indicator" : "" }}
-            onChange={(_, data) => change(toggle, data.checked)}/>
-          {toggle.parts.map((part, i) => part.error && <div key={i} role="alert">{part.error}</div>)}
-        </div>;
-      })}
+      <div className="panel">
+        {view.toggles.map(toggle => {
+          const { checked, mixed } = toggleState(toggle.state);
+          return <div className="setting-row" key={toggle.id}>
+            <Label item={toggle}/>
+            {mixed && <span className="mixed-label">{t("mixed")}</span>}
+            <Switch aria-label={toggle.label} checked={checked} disabled={disabled}
+              input={mixed ? { role: "checkbox", "aria-checked": "mixed" } : {}}
+              indicator={{ className: mixed ? "mixed-indicator" : "" }}
+              onChange={(_, data) => change(toggle, data.checked)}/>
+            {toggle.parts.map((part, i) => part.error && <div key={i} role="alert">{part.error}</div>)}
+          </div>;
+        })}
+      </div>
     </section>}
     {shown.includes("settings") && <section><h3>{t("settings")}</h3>
-      {view.configs.filter(config => config.settings.length).map(config =>
-        <div key={config.id}>
-          <div className="setting-help">{config.path}</div>
-          {config.settings.map(setting => <SettingRow key={setting.id} setting={setting}
-            disabled={disabled || !!config.error} save={value => change(setting, value)}/>)}
-        </div>)}
-    </section>}
-    {shown.includes("configs") && <section><h3>{t("configs")}</h3>
-      {view.configs.map(config => <div className="setting-row" key={config.id}>
-        <div className="setting-label">{config.path}
-          <div className="setting-help">{t(config.exists ? "exists" : "missing")}</div>
-        </div>
-        <button disabled={disabled} onClick={() => open({ config, mode: "editRaw" })}>{t("editRaw")}</button>
-        <button disabled={disabled} onClick={() => open({ config, mode: "backups" })}>{t("backups")}</button>
-        {config.error && <div role="alert">{config.error}</div>}
-      </div>)}
+      <div className="panel">
+        {view.configs.filter(config => config.settings.length).map(config =>
+          <div key={config.id}>
+            <div className="setting-help">{config.path}</div>
+            {config.settings.map(setting => <SettingRow key={setting.id} setting={setting}
+              disabled={disabled || !!config.error} save={value => change(setting, value)}/>)}
+          </div>)}
+      </div>
     </section>}
     {shown.includes("actions") && <section><h3>{t("actions")}</h3>
-      {view.actions.map(item => <ActionRow key={item.id} id={id} item={item}
-        disabled={disabled} notify={notify} refresh={refresh}/>)}
+      <div className="panel">
+        {view.actions.map(item => <ActionRow key={item.id} id={id} item={item}
+          disabled={disabled} notify={notify} refresh={refresh}/>)}
+      </div>
+    </section>}
+    {shown.includes("configs") && <section><h3>{t("configs")}</h3>
+      <div className="panel">
+        {view.configs.map(config => <div className="setting-row" key={config.id}>
+          <div className="setting-label">{config.path}
+            <div className="setting-help">{t(config.exists ? "exists" : "missing")}</div>
+          </div>
+          <button disabled={disabled} onClick={() => open({ config, mode: "editRaw" })}>{t("editRaw")}</button>
+          <button disabled={disabled} onClick={() => open({ config, mode: "backups" })}>{t("backups")}</button>
+          {config.error && <div role="alert">{config.error}</div>}
+        </div>)}
+      </div>
     </section>}
     {target && <ConfigDialog id={id} target={target} close={() => open(undefined)} saved={saved}/>}
     {ask && <dialog ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => setAsk(false)}>

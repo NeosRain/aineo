@@ -13,6 +13,7 @@ use toml_edit::DocumentMut;
 #[derive(Debug, serde::Serialize)]
 pub struct Prefs {
     pub backup_keep: usize,
+    pub theme: String,
     pub categories: Vec<String>,
 }
 
@@ -49,6 +50,7 @@ pub fn load(home: &Home) -> Result<Prefs> {
     if !home.root.try_exists().map_err(io_error(&home.root))? {
         return Ok(Prefs {
             backup_keep: 10,
+            theme: "system".into(),
             categories: defaults(),
         });
     }
@@ -69,11 +71,36 @@ pub fn load(home: &Home) -> Result<Prefs> {
             .ok_or_else(|| invalid(&path, "分类名单必须是字符串数组"))?,
     };
     validate(&path, &categories)?;
+    let theme = match doc.get("theme") {
+        None => "system",
+        Some(value) => validate_theme(&path, value.as_str())?,
+    };
     Ok(Prefs {
+        theme: theme.into(),
         backup_keep,
         categories,
     })
 }
+fn validate_theme<'a>(path: &Path, value: Option<&'a str>) -> Result<&'a str> {
+    match value {
+        Some(theme @ ("system" | "light" | "dark")) => Ok(theme),
+        _ => Err(invalid(path, "主题必须为 system、light 或 dark")),
+    }
+}
+
+pub fn set_theme(home: &Home, theme: &str) -> Result<Prefs> {
+    validate_theme(&home.root.join("settings.toml"), Some(theme))?;
+    fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
+    let (path, mut doc) = document(home)?;
+    let mut value = toml_edit::Value::from(theme);
+    if let Some(old) = doc.get("theme").and_then(|item| item.as_value()) {
+        *value.decor_mut() = old.decor().clone();
+    }
+    doc["theme"] = toml_edit::value(value);
+    atomic_write(&path, &doc.to_string())?;
+    load(home)
+}
+
 pub fn set_backup_keep(home: &Home, backup_keep: usize) -> Result<Prefs> {
     fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
     let (path, mut doc) = document(home)?;
@@ -178,6 +205,39 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 主题偏好默认跟随系统并可保存() {
+        // 场景：缺少主题时跟随系统，保存主题后重读，保留其他字段和注释（issue #006）
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let file = tmp.path().join("settings.toml");
+        assert_eq!(load(&home).unwrap().theme, "system");
+        fs::write(&file, "# 偏好\nbackup_keep = 3\n").unwrap();
+        assert_eq!(load(&home).unwrap().theme, "system");
+        set_theme(&home, "dark").unwrap();
+        assert_eq!(load(&home).unwrap().theme, "dark");
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("# 偏好\nbackup_keep = 3")
+        );
+        fs::write(&file, "theme = \"dark\" # 外观\n").unwrap();
+        assert_eq!(set_theme(&home, "light").unwrap().theme, "light");
+        assert!(fs::read_to_string(&file).unwrap().contains("# 外观"));
+        assert_eq!(set_theme(&home, "system").unwrap().theme, "system");
+    }
+    #[test]
+    fn 非法主题被拒绝() {
+        // 场景：设置非法主题时报错且不改文件，直接写入非法主题也不能读取（issue #006）
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let file = tmp.path().join("settings.toml");
+        fs::write(&file, "theme = 'dark'\n").unwrap();
+        assert!(set_theme(&home, "blue").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theme = 'dark'\n");
+        fs::write(&file, "theme = 'blue'\n").unwrap();
+        assert!(load(&home).is_err());
+    }
     #[test]
     fn 移动分类保留其他偏好() {
         // 场景：新增分类后移到首位，拒绝重复名称，保留备份份数

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  groupByCategory, homepageLabel, filterApps, groupByTags, iconColor, iconButtonProps, loadViewMode, saveViewMode, sourceLabel, statusLabel,
-  type AppView,
+  groupByCategory, homepageLabel, filterApps, groupByTags, iconColor, iconButtonProps, sourceLabel, statusLabel,
+  listStatus, pickSelected, type AppView,
 } from "./apps";
 
 const app: AppView = {
@@ -9,11 +9,28 @@ const app: AppView = {
   tags: ["Voice"], source: "local", running: false, external: false,
 };
 
+it("默认选中与卸载后改选", () => {
+  // 场景：默认选中首项，保留有效选择，卸载后改选首项，空列表清空选择（issue #006）
+  const apps = [app, { ...app, id: "notes" }];
+  expect(pickSelected(apps, null)).toBe("studio");
+  expect(pickSelected(apps, "notes")).toBe("notes");
+  expect(pickSelected([app], "notes")).toBe("studio");
+  expect(pickSelected([], "studio")).toBeNull();
+});
+
+it("列表状态文字", () => {
+  // 场景：未运行时显示来源，运行中区分是否由外部启动（issue #006）
+  expect(listStatus(app)).toBe("本地 · 未运行");
+  expect(listStatus({ ...app, source: "git" })).toBe("Git · 未运行");
+  expect(listStatus({ ...app, running: true })).toBe("运行中");
+  expect(listStatus({ ...app, running: true, external: true })).toBe("运行中（外部启动）");
+});
+
 it("图标按钮都有aria-label", () => {
-  // 场景：导航、视图切换、关闭、更多和启停按钮的名称与提示一致（issue #005）
+  // 场景：导航、窗口、更多和启停按钮的名称与提示一致（issue #005、#006）
   for (const [key, name] of [
     ["library", "我的软件"], ["discover", "发现"], ["agent", "Agent 动态"], ["settings", "设置"],
-    ["card", "卡片"], ["grid", "宫格"], ["list", "列表"], ["close", "关闭"], ["more", "更多"],
+    ["byTags", "按标签分组"], ["minimize", "最小化"], ["toggleMaximize", "最大化或还原"], ["close", "关闭"], ["more", "更多"],
     ["launch", "启动"], ["stop", "停止"],
   ] as const) {
     expect(iconButtonProps(key)).toEqual({ title: name, "aria-label": name });
@@ -50,20 +67,6 @@ it("搜索匹配名字ID描述和标签", () => {
   }
   expect(filterApps([app], "git")).toEqual([]);
   expect(filterApps([app], "")).toEqual([app]);
-});
-
-it("视图模式记住上次选择", () => {
-  // 场景：初次打开默认卡片，随后切换视图再打开保留上次选择
-  const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-  };
-  expect(loadViewMode(storage)).toBe("card");
-  saveViewMode("grid", storage);
-  expect(loadViewMode(storage)).toBe("grid");
-  saveViewMode("list", storage);
-  expect(loadViewMode(storage)).toBe("list");
 });
 
 it("图标颜色由id固定决定", () => {
