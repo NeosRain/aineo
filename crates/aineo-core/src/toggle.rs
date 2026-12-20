@@ -4,6 +4,7 @@ use crate::{
     activity,
     home::Home,
     manifest::{Autostart, Control, Toggle},
+    migrate,
     registry::{self, App, Result, invalid},
     settings,
 };
@@ -20,6 +21,7 @@ pub trait Host {
     fn kill_tree(&self, pid: u32) -> Result<()> {
         self.kill(pid)
     }
+    fn can_change_task(&self, name: &str) -> Result<bool>;
     fn enabled(&self, source: &Autostart) -> Result<bool>;
     fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()>;
     fn task(&self, name: &str, run: bool) -> Result<()>;
@@ -74,7 +76,24 @@ fn status(app: &App, host: &dyn Host, t: &Toggle, control: Control) -> Result<Op
                 .processes(&program(app, t.process.as_deref())?)?
                 .is_empty(),
         )),
-        Control::Autostart => host.enabled(t.autostart.as_ref().unwrap()).map(Some),
+        Control::Autostart => {
+            let source = t.autostart.as_ref().unwrap();
+            if migrate::managed(app, source)? {
+                let name = format!(r"\aineo\{}", app.manifest.id);
+                if !host
+                    .enabled(&Autostart::Schtask(name.clone()))
+                    .map_err(|e| invalid(&app.dir, format!("无法确认计划任务「{name}」：{e}")))?
+                {
+                    return Err(invalid(
+                        &app.dir,
+                        format!("计划任务「{name}」不存在或已停用"),
+                    ));
+                }
+                migrate::enabled(app).map(Some)
+            } else {
+                host.enabled(source).map(Some)
+            }
+        }
         Control::Setting => settings::boolean(app, t.setting.as_ref().unwrap()),
     }
 }
@@ -112,7 +131,7 @@ fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Res
     let exe = program(app, t.process.as_deref())?;
     let pids = host.processes(&exe)?;
     let task = match &t.autostart {
-        Some(Autostart::Schtask(task)) => Some(task),
+        Some(source @ Autostart::Schtask(task)) if !migrate::managed(app, source)? => Some(task),
         _ => None,
     };
     if on {
@@ -139,10 +158,34 @@ fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Res
     }
     Ok(())
 }
+pub fn autostart(home: &Home, id: &str) -> Result<()> {
+    autostart_with(home, &SystemHost, id)
+}
+fn autostart_with(home: &Home, host: &dyn Host, id: &str) -> Result<()> {
+    let app = registry::info(home, id)?;
+    if migrate::enabled(&app)? {
+        host.launch(home, id)?;
+    }
+    Ok(())
+}
+
+/// 本人主动接管唯一的计划任务开关。
+pub fn takeover(home: &Home, id: &str) -> Result<()> {
+    crate::migrate::takeover(home, id, None)
+}
+pub fn takeover_toggle(home: &Home, id: &str, key: &str) -> Result<()> {
+    crate::migrate::takeover(home, id, Some(key))
+}
+
 pub fn set(home: &Home, host: &dyn Host, id: &str, key: &str, on: bool) -> Result<ToggleView> {
     use Control::*;
     activity::tracked(home, id, "set_toggle", key, || {
-        let app = registry::info(home, id)?;
+        // 先核对迁移锁，避免还原进行中先结束进程。启动、写标记时还会各自加锁。
+        let mut app = registry::info(home, id)?;
+        let guard = migrate::if_present(&app.dir)?;
+        if guard.is_some() {
+            app = registry::info(home, id)?;
+        }
         let t = app
             .manifest
             .toggle
@@ -154,20 +197,29 @@ pub fn set(home: &Home, host: &dyn Host, id: &str, key: &str, on: bool) -> Resul
         } else {
             [Process, Autostart, Setting]
         };
+        let mut changes = Vec::new();
         for control in order {
-            if !t.controls.contains(&control) {
+            if !t.controls.contains(&control) || status(&app, host, t, control)? == Some(on) {
                 continue;
             }
-            if control == Process {
-                process(home, host, &app, t, on)?;
-                continue;
-            }
-            if status(&app, host, t, control)? == Some(on) {
-                continue;
-            }
+            changes.push(control);
+        }
+        if (changes.contains(&Autostart) || (on && changes.contains(&Process)))
+            && let Some(source @ crate::manifest::Autostart::Schtask(name)) = &t.autostart
+            && !migrate::managed(&app, source)?
+            && !host.can_change_task(name)?
+        {
+            return Err(registry::Error::NeedsTakeover);
+        }
+        drop(guard);
+        // 仅对确实变更的部分执行逆操作，设置项始终最后原子写入。
+        let change = |control, on: bool| -> Result<()> {
             match control {
                 Autostart => {
                     let source = t.autostart.as_ref().unwrap();
+                    if migrate::managed(&app, source)? {
+                        return migrate::set_enabled(&app, on);
+                    }
                     let command = if on && matches!(source, crate::manifest::Autostart::RunKey(_)) {
                         system::command_line(&program(&app, None)?, &app.manifest.run.args)
                     } else {
@@ -178,7 +230,19 @@ pub fn set(home: &Home, host: &dyn Host, id: &str, key: &str, on: bool) -> Resul
                 Setting => {
                     settings::edit(home, host, &app, t.setting.as_ref().unwrap(), on.into())?;
                 }
-                Process => unreachable!(),
+                Process => process(home, host, &app, t, on)?,
+            }
+            Ok(())
+        };
+        for (index, &control) in changes.iter().enumerate() {
+            if let Err(mut error) = change(control, on) {
+                for &previous in changes[..index].iter().rev() {
+                    if let Err(undo) = change(previous, !on) {
+                        error =
+                            invalid(&app.dir, format!("{error}；开关「{key}」回退失败：{undo}"));
+                    }
+                }
+                return Err(error);
             }
         }
         Ok(view(&app, host, t))
@@ -189,6 +253,89 @@ pub(crate) mod tests {
     use super::*;
     use crate::{backup, fixtures::*, settings};
     use std::cell::Cell;
+    #[test]
+    fn 最高权限任务先查后做() {
+        // 场景：普通权限关闭最高权限任务，提示接管且未停止进程（issue #008）
+        let (_tmp, h, _) = app(&combo());
+        let host = Fake {
+            highest: true,
+            ..Fake::new(true, false)
+        };
+        assert!(matches!(
+            set(&h, &host, "demo", "power", false),
+            Err(registry::Error::NeedsTakeover)
+        ));
+        assert!(!host.stopped.get() && host.running.get() && host.enabled.get());
+    }
+    #[test]
+    fn 中途失败回退() {
+        // 场景：进程停止后计划任务修改失败，进程重新运行（issue #008）
+        let (_tmp, h, _) = app(&combo());
+        let host = Fake {
+            fail_change: true,
+            ..Fake::new(true, false)
+        };
+        assert!(set(&h, &host, "demo", "power", false).is_err());
+        assert!(host.stopped.get() && host.running.get() && host.enabled.get());
+    }
+    #[test]
+    fn 接管自启一次提权() {
+        // 场景：一次授权替换任务并保存原 XML，拒绝则保留原状态（issue #008）
+        crate::migrate::tests::check_takeover();
+    }
+    #[test]
+    fn 接管后开关免提权() {
+        // 场景：接管后只改 enabled 和进程，登录时按标记决定是否启动（issue #008）
+        let (_tmp, h, dir) = app(&combo().replace("schtask", "aineo"));
+        let path = dir.join("autostart.json");
+        std::fs::write(&path, r#"{"enabled":true}"#).unwrap();
+        let host = Fake {
+            highest: true,
+            fail_change: true,
+            ..Fake::new(true, false)
+        };
+        assert_eq!(set(&h, &host, "demo", "power", false).unwrap().state, "off");
+        let flag: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(flag["enabled"], false);
+        assert!(!host.running.get());
+        autostart_with(&h, &host, "demo").unwrap();
+        assert!(!host.running.get());
+        assert_eq!(set(&h, &host, "demo", "power", true).unwrap().state, "on");
+        host.running.set(false);
+        autostart_with(&h, &host, "demo").unwrap();
+        assert!(host.running.get());
+        host.enabled.set(false);
+        assert!(
+            settings::describe_with_host(&h, &host, "demo")
+                .unwrap()
+                .toggles[0]
+                .parts[1]
+                .error
+                .is_some()
+        );
+    }
+    #[test]
+    fn 迁移锁占用时不先停止进程() {
+        // 场景：自启记录正被还原，关闭开关应在停止进程前报错（issue #008）
+        let (_tmp, h, dir) = app(&combo().replace("schtask", "aineo"));
+        std::fs::write(dir.join("autostart.json"), r#"{"enabled":true}"#).unwrap();
+        let host = Fake::new(true, false);
+        let _guard = migrate::lock(&dir).unwrap();
+        assert!(set(&h, &host, "demo", "power", false).is_err());
+        assert!(!host.stopped.get());
+    }
+    #[test]
+    fn 更新自启保留其他记录字段() {
+        // 场景：开关只改 enabled，已有的自启备份信息原样保留（issue #008）
+        let (_tmp, h, dir) = app(&combo().replace("schtask", "aineo"));
+        let path = dir.join("autostart.json");
+        std::fs::write(&path, r#"{"enabled":true,"extra":"保留"}"#).unwrap();
+        set(&h, &Fake::new(true, false), "demo", "power", false).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::json!({"enabled":false,"extra":"保留"}));
+    }
     pub const PROCESS: &str = r#"
 [[toggle]]
 id="power"
@@ -206,6 +353,9 @@ controls=["process"]
         running: Cell<bool>,
         enabled: Cell<bool>,
         denied: bool,
+        highest: bool,
+        fail_change: bool,
+        stopped: Cell<bool>,
         pub run: std::cell::RefCell<Option<(String, String)>>,
     }
     impl Fake {
@@ -215,8 +365,14 @@ controls=["process"]
                 running: Cell::new(on),
                 enabled: Cell::new(on),
                 denied,
+                highest: false,
+                fail_change: false,
+                stopped: Cell::new(false),
                 run: Default::default(),
             }
+        }
+        pub fn set_task_enabled(&self, enabled: bool) {
+            self.enabled.set(enabled);
         }
         pub fn running_at(exe: PathBuf) -> Self {
             Self {
@@ -238,13 +394,20 @@ controls=["process"]
             if self.denied {
                 return Err(invalid(Path::new("demo"), "拒绝访问"));
             }
+            self.stopped.set(true);
             self.running.set(false);
             Ok(())
+        }
+        fn can_change_task(&self, _: &str) -> Result<bool> {
+            Ok(!self.highest)
         }
         fn enabled(&self, _: &Autostart) -> Result<bool> {
             Ok(self.enabled.get())
         }
         fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()> {
+            if self.fail_change {
+                return Err(invalid(Path::new("demo"), "修改失败"));
+            }
             if let Autostart::RunKey(name) = source {
                 if self.denied {
                     return Err(invalid(Path::new(name), "拒绝访问"));
@@ -260,7 +423,9 @@ controls=["process"]
             Ok(())
         }
         fn launch(&self, _: &Home, _: &str) -> Result<()> {
-            panic!("不应直接启动")
+            assert!(self.highest, "外部计划任务不应直接启动程序");
+            self.running.set(true);
+            Ok(())
         }
     }
     #[test]

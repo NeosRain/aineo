@@ -228,8 +228,8 @@ pub fn set_toggle(
     id: &str,
     key: &str,
     on: bool,
-) -> Result<toggle::ToggleView, String> {
-    toggle::set(home, &toggle::SystemHost, id, key, on).map_err(|e| format!("软件「{id}」：{e}"))
+) -> Result<toggle::ToggleView, registry::Error> {
+    toggle::set(home, &toggle::SystemHost, id, key, on)
 }
 
 pub fn run_action(home: &Home, id: &str, key: &str) -> Result<action::ActionOutcome, String> {

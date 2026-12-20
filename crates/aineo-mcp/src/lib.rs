@@ -405,7 +405,7 @@ impl Server {
         .await
     }
     #[tool(
-        description = "按 get_settings 查到的开关 ID 和布尔值 on 打开或关闭功能，可能启停进程或改变开机自启"
+        description = "按 get_settings 查到的开关 ID 和布尔值 on 打开或关闭功能，可能启停进程或改变开机自启。提示接管自启时由用户本人在桌面或 CLI 授权，MCP 不提权"
     )]
     async fn set_toggle(
         &self,

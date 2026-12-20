@@ -39,6 +39,10 @@ pub struct RegisterOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "这个开机自启是最高权限计划任务，需要管理员才能修改。点「接管自启」授权一次，以后开关不再弹窗。"
+    )]
+    NeedsTakeover,
     #[error("无法操作「{path}」：{source}")]
     Io {
         path: PathBuf,
@@ -484,7 +488,9 @@ pub(crate) fn check_tree(path: &Path) -> Result<bool> {
 pub fn uninstall(home: &Home, id: &str, purge: bool) -> Result<()> {
     let app = info(home, id)?;
     let _migration = crate::migrate::if_present(&app.dir)?;
-    if app.manifest.migrated_from.is_some() {
+    if app.manifest.migrated_from.is_some()
+        || checked_child(&app.dir.join("autostart.json"))?.is_some()
+    {
         return Err(invalid(
             &app.dir,
             "请先还原迁移，避免删除还原记录或破坏自启",

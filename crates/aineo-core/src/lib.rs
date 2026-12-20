@@ -15,6 +15,7 @@ pub mod launch;
 pub mod logs;
 pub mod manifest;
 pub mod migrate;
+mod oem;
 pub mod prefs;
 pub mod registry;
 pub mod scaffold;

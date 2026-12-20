@@ -61,7 +61,7 @@ impl Capture {
             .bytes
             .lock()
             .map_err(|_| invalid(path, "无法锁定输出"))?;
-        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        let mut text = crate::oem::decode(&bytes);
         text.truncate(text.floor_char_boundary(LIMIT));
         Ok(text)
     }

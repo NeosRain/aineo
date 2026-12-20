@@ -27,11 +27,11 @@ pub(crate) fn execute(cmd: &mut Command) -> Result<String> {
             format!(
                 "系统命令执行失败（{}）：{}",
                 out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
+                crate::oem::decode(&out.stderr).trim()
             ),
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    Ok(crate::oem::decode(&out.stdout).trim().to_owned())
 }
 
 // 用任务计划程序和注册表的类型化属性查询，避免依赖本地化的命令输出。
@@ -129,8 +129,25 @@ impl Host for SystemHost {
         execute(utility("taskkill.exe")?.args(["/F", "/PID", &pid.to_string()]))?;
         Ok(())
     }
+    fn can_change_task(&self, name: &str) -> Result<bool> {
+        query(
+            name,
+            r#"
+$ErrorActionPreference='Stop'
+$path = '\' + $env:AINEO_QUERY_NAME.TrimStart('\')
+$tasks = @(Get-ScheduledTask -TaskName ([System.Management.Automation.WildcardPattern]::Escape([IO.Path]::GetFileName($path))) |
+    Where-Object { ($_.TaskPath + $_.TaskName) -eq $path })
+if ($tasks.Count -ne 1 -or $null -eq $tasks[0].Principal.RunLevel) { throw "无法读取计划任务权限 $path" }
+$user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+$level = [string]$tasks[0].Principal.RunLevel
+if ($level -notin @('Highest','Limited','0','1')) { throw "计划任务权限未知 $path" }
+($level -in @('Limited','0') -or $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+"#,
+        )
+    }
     fn enabled(&self, source: &Autostart) -> Result<bool> {
         match source {
+            Autostart::Aineo(id) => Err(invalid(Path::new(id), "接管的自启由软件文件夹管理")),
             Autostart::Schtask(name) => query(
                 name,
                 r#"$ErrorActionPreference='Stop'; $s=New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\').GetTask($env:AINEO_QUERY_NAME).Enabled"#,
@@ -143,6 +160,9 @@ impl Host for SystemHost {
     }
     fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()> {
         match source {
+            Autostart::Aineo(id) => {
+                return Err(invalid(Path::new(id), "接管的自启由软件文件夹管理"));
+            }
             Autostart::Schtask(name) => execute(utility("schtasks.exe")?.args([
                 "/Change",
                 "/TN",

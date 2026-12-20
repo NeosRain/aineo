@@ -35,7 +35,7 @@ const zhCN = {
   original:"将删除 aineo 内的登记文件夹及其全部内容。原文件夹不受影响。",
   confirm:"确认", loading:"正在加载…", required:"请填写文件夹路径或仓库。",
   repoHint:"owner/name", failure:"操作失败", localInfo:"原地登记", copyInfo:"拷贝登记",
-  toggles:"开关", mixed:"部分开启", unset:"未设置", invalidNumber:"请输入有效数字。",
+  takeover:"接管自启", toggles:"开关", mixed:"部分开启", unset:"未设置", invalidNumber:"请输入有效数字。",
   configs:"配置文件", exists:"已存在", missing:"不存在", editRaw:"编辑原文", save:"保存",
   backups:"备份", noBackups:"暂无备份", bytes:"字节", restore:"还原",
   confirmRestore:"确认还原这份备份？", restoreHint:"还原前会自动备份现有配置文件。",

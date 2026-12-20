@@ -198,6 +198,7 @@ pub enum Control {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Autostart {
+    Aineo(String),
     Schtask(String),
     RunKey(String),
 }
@@ -319,6 +320,7 @@ impl Manifest {
             }
             if (t.controls.contains(&Control::Autostart) && t.autostart.is_none())
                 || matches!(&t.autostart,Some(Autostart::Schtask(n)|Autostart::RunKey(n)) if n.trim().is_empty())
+                || matches!(&t.autostart,Some(Autostart::Aineo(id)) if id != &self.id)
                 || t.process.as_ref().is_some_and(|p| p.trim().is_empty())
             {
                 return Err(format!("开关「{}」的自启或进程声明无效", t.id));

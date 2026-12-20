@@ -13,6 +13,9 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+mod autostart;
+use autostart::*;
+pub(crate) use autostart::{enabled, managed, set_enabled, takeover};
 mod files;
 mod steps;
 mod system;
@@ -76,12 +79,17 @@ struct RunKey {
     old: String,
     kind: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Task {
     old_name: String,
     old_xml: String,
     new_name: String,
     admin: bool,
+    // 旧迁移记录没有此字段，保留旧任务动作及删除校验。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reused: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Survey {
@@ -112,13 +120,17 @@ impl Record {
     fn path(&self) -> PathBuf {
         self.dir().join("migration.json")
     }
-    fn admin(&self) -> bool {
-        self.survey.admin() || !self.com.is_empty()
+    fn admin(&self, mode: Mode) -> bool {
+        self.survey.admin(mode != Mode::Move) || !self.com.is_empty()
     }
 }
 impl Survey {
-    fn admin(&self) -> bool {
-        self.shortcuts.iter().any(|s| s.public) || self.tasks.iter().any(|t| t.admin)
+    fn admin(&self, restoring: bool) -> bool {
+        self.shortcuts.iter().any(|s| s.public)
+            || self
+                .tasks
+                .iter()
+                .any(|t| t.admin && (restoring || !t.reused))
     }
 }
 trait Host {
@@ -127,6 +139,7 @@ trait Host {
     }
     fn processes(&self) -> &dyn toggle::Host;
     fn survey(&self, from: &Path, id: &str) -> Result<Survey>;
+    fn export(&self, name: &str, id: &str) -> Result<Task>;
     fn desktop(&self) -> Result<PathBuf>;
     fn apply(&mut self, step: &Step) -> Result<()>;
     fn elevate(&mut self, r: &Record, mode: Mode) -> Result<()>;
@@ -245,7 +258,7 @@ fn inspect(home: &Home, app: &App, host: &dyn Host) -> Result<(MigrationPlan, Su
         to,
         reason,
         migrated_from: m.migrated_from.clone(),
-        needs_admin: restore_copy || survey.admin() || !m.com.is_empty(),
+        needs_admin: restore_copy || survey.admin(m.migrated_from.is_some()) || !m.com.is_empty(),
         shortcuts: survey.shortcuts.iter().map(|s| s.path.clone()).collect(),
         tasks: survey
             .tasks
@@ -274,7 +287,7 @@ fn run_with(
 ) -> Result<MigrationPlan> {
     let _lock = lock(&registry::info(home, id)?.dir)?;
     let app = registry::info(home, id)?;
-    let (plan, survey) = inspect(home, &app, host)?;
+    let (plan, mut survey) = inspect(home, &app, host)?;
     if let Some(reason) = &plan.reason {
         return Err(invalid(&app.dir, reason));
     }
@@ -283,6 +296,30 @@ fn run_with(
     }
     require_local(&app.dir, plan.needs_admin, interactive)?;
     let manifest = app.dir.join("aineo.toml");
+    let before = read(&manifest)?;
+    let flag = app.dir.join("autostart.json");
+    let original = if checked_child(&flag)?.is_some() {
+        let mut existing = request(&app, host, None)?;
+        let mut task = existing.survey.tasks.remove(0);
+        if !host
+            .processes()
+            .enabled(&crate::manifest::Autostart::Schtask(task.new_name.clone()))?
+        {
+            return Err(invalid(
+                &flag,
+                format!("接管任务「{}」不存在或已停用", task.new_name),
+            ));
+        }
+        task.reused = true;
+        for (index, t) in survey.tasks.iter_mut().enumerate() {
+            t.new_name = format!(r"\aineo\{id}-{}", index + 2);
+            t.enabled = None;
+        }
+        survey.tasks.insert(0, task);
+        existing.original
+    } else {
+        before.clone()
+    };
     let mut r = Record {
         version: 1,
         id: id.into(),
@@ -290,7 +327,7 @@ fn run_with(
         from: plan.from.clone(),
         to: plan.to.clone(),
         old_removed: false,
-        original: read(&manifest)?,
+        original,
         fingerprint: String::new(),
         com: app.manifest.com,
         survey,
@@ -298,8 +335,21 @@ fn run_with(
     let text = new_manifest(&r)?;
     stopped(home, id, host)?;
     r.fingerprint = host.copy(&r.from, &r.to)?;
+    let mut created = false;
     let result = (|| {
         stopped(home, id, host)?;
+        if let Some(task) = r.survey.tasks.first()
+            && !task.reused
+            && let Some(enabled) = task.enabled
+        {
+            let data = State {
+                enabled,
+                task: Some(task.clone()),
+                original: None,
+            };
+            write_new(&flag, &encode(&flag, &data)?)?;
+            created = true;
+        }
         let pending = app.dir.join(".migration.pending");
         write_new(&pending, &encode(&pending, &r)?)?;
         if let Err(e) = replace(&manifest, text.as_bytes()) {
@@ -317,12 +367,17 @@ fn run_with(
             return Err(rollback(
                 &manifest,
                 e,
-                replace(&manifest, r.original.as_bytes()),
+                replace(&manifest, before.as_bytes()),
             ));
         }
         Ok(())
     })();
     if let Err(e) = result {
+        let e = if created {
+            rollback(&flag, e, unlink(&flag))
+        } else {
+            e
+        };
         return Err(rollback(&app.dir, e, host.remove(&r.to)));
     }
     Ok(plan)
@@ -369,6 +424,14 @@ fn remove_with(home: &Home, id: &str, host: &mut dyn Host) -> Result<()> {
 fn restore_with(home: &Home, id: &str, host: &mut dyn Host, interactive: bool) -> Result<Record> {
     let _lock = lock(&registry::info(home, id)?.dir)?;
     let app = registry::info(home, id)?;
+    if checked_child(&app.dir.join("migration.json"))?.is_none()
+        && checked_child(&app.dir.join("autostart.json"))?.is_some()
+    {
+        require_local(&app.dir, true, interactive)?;
+        let r = request(&app, host, None)?;
+        host.elevate(&r, Mode::Release)?;
+        return Ok(r);
+    }
     let r = read_record(&app)?;
     let mut mode = if r.old_removed && host.protected(&r.from) {
         Mode::RestoreCopy
@@ -377,7 +440,7 @@ fn restore_with(home: &Home, id: &str, host: &mut dyn Host, interactive: bool) -
     };
     require_local(
         &app.dir,
-        r.admin() || mode == Mode::RestoreCopy,
+        r.admin(mode) || mode == Mode::RestoreCopy,
         interactive,
     )?;
     stopped(home, id, host)?;
@@ -428,7 +491,7 @@ fn restore_with(home: &Home, id: &str, host: &mut dyn Host, interactive: bool) -
             let finish = (|| {
                 fs::rename(&pending, &manifest).map_err(io_error(&manifest))?;
                 prepared = false;
-                if let Err(e) = unlink(&r.path()) {
+                if let Err(e) = finish_restore(&r) {
                     return Err(rollback(
                         &manifest,
                         e,
@@ -491,7 +554,14 @@ fn teardown_with(
     for app in scan.apps {
         let id = &app.manifest.id;
         if app.manifest.migrated_from.is_none() {
-            match checked_child(&app.dir.join("migration.json")) {
+            let record = checked_child(&app.dir.join("migration.json")).and_then(|migration| {
+                if migration.is_some() {
+                    Ok(migration)
+                } else {
+                    checked_child(&app.dir.join("autostart.json"))
+                }
+            });
+            match record {
                 Ok(None) => continue,
                 Err(e) => {
                     errors.push(format!("{id}：{e}"));

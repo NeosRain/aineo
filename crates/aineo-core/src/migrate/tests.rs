@@ -201,6 +201,8 @@ autostart={schtask='\Old'}"#,
             old_xml: "原 XML".into(),
             new_name: r"\aineo\x".into(),
             admin: true,
+            enabled: Some(true),
+            reused: false,
         });
     }
     fn link(&mut self, name: &str, public: bool) {
@@ -239,6 +241,14 @@ impl Host for Machine {
     fn survey(&self, _: &Path, _: &str) -> Result<Survey> {
         Ok(self.survey.clone())
     }
+    fn export(&self, name: &str, _: &str) -> Result<Task> {
+        self.survey
+            .tasks
+            .iter()
+            .find(|t| t.old_name == name)
+            .cloned()
+            .ok_or_else(|| invalid(&self.dir, "没有任务"))
+    }
     fn desktop(&self) -> Result<PathBuf> {
         Ok(self.home.root.clone())
     }
@@ -273,9 +283,20 @@ impl Host for Machine {
             Step::Key { name, value, .. } => {
                 self.keys.insert(name.clone(), value.clone());
             }
-            Step::Create { task, forward, .. } => {
+            Step::Create {
+                task,
+                forward,
+                action,
+                ..
+            } => {
                 if *forward {
-                    self.tasks.insert(task.new_name.clone(), "新 XML".into());
+                    let xml = if let Some(action) = action {
+                        assert_eq!(action.exe, self.home.root.join("aineo.exe"));
+                        format!("aineo.exe {}", action.args)
+                    } else {
+                        "新 XML".into()
+                    };
+                    self.tasks.insert(task.new_name.clone(), xml);
                 } else {
                     self.tasks
                         .insert(task.old_name.clone(), task.old_xml.clone());
@@ -669,4 +690,120 @@ fn 提权还原前检查清单能否写入() {
     fs::remove_file(tmp).unwrap();
     m.restore().unwrap();
     assert!(m.from.join("x.exe").is_file());
+}
+
+pub(crate) fn check_takeover() {
+    for denied in [true, false] {
+        let mut m = Machine::new();
+        m.task();
+        m.single_consent = true;
+        m.denied = denied;
+        let before = m.manifest();
+        let flag = m.dir.join("autostart.json");
+        let result = takeover_with(&m.home.clone(), "x", Some("boot"), &mut m);
+        if denied {
+            assert!(result.unwrap_err().to_string().contains("拒绝"));
+            assert_eq!(m.manifest(), before);
+            assert!(!flag.exists());
+            assert_eq!(m.tasks, BTreeMap::from([(r"\Old".into(), "原 XML".into())]));
+        } else {
+            result.unwrap();
+            assert!(m.denied);
+            assert_eq!(
+                m.tasks,
+                BTreeMap::from([(r"\aineo\x".into(), "aineo.exe autostart x".into())])
+            );
+            assert!(read(&flag).unwrap().contains("原 XML"));
+            let app = registry::info(&m.home, "x").unwrap();
+            assert!(
+                matches!(&app.manifest.toggle[0].autostart,Some(crate::manifest::Autostart::Aineo(id)) if id=="x")
+            );
+        }
+    }
+}
+#[test]
+fn 还原接管的自启() {
+    // 场景：接管后迁移再还原或直接卸载还原，均恢复原 XML 并删除新任务（issue #008）
+    for moved in [true, false] {
+        let mut m = Machine::new();
+        m.task();
+        let before = m.manifest();
+        let home = m.home.clone();
+        takeover_with(&home, "x", None, &mut m).unwrap();
+        m.survey.tasks.clear();
+        m.processes.set_task_enabled(true);
+        if moved {
+            m.denied = true;
+            m.migrate().unwrap();
+            m.denied = false;
+            m.restore().unwrap();
+        } else {
+            teardown_with(&home, true, &mut m, &Icons::default()).unwrap();
+        }
+        assert_eq!(m.manifest(), before);
+        assert_eq!(m.tasks, BTreeMap::from([(r"\Old".into(), "原 XML".into())]));
+        assert!(!m.dir.join("autostart.json").exists());
+    }
+}
+
+#[test]
+fn 授权期间修改清单则取消接管() {
+    // 场景：等待用户确认期间更改清单，拒绝接管，保留修改和旧任务（issue #008）
+    let mut m = Machine::new();
+    m.task();
+    m.on_consent = Some(|m| m.edit("# 用户修改"));
+    assert!(takeover_with(&m.home.clone(), "x", None, &mut m).is_err());
+    assert!(m.manifest().contains("# 用户修改"));
+    assert_eq!(m.tasks, BTreeMap::from([(r"\Old".into(), "原 XML".into())]));
+    assert!(!m.dir.join("autostart.json").exists());
+}
+
+#[test]
+fn 迁移保留原自启关闭状态() {
+    // 场景：迁移停用的计划任务，入口改用隐藏命令，开关仍关闭，恢复后移除标记（issue #008）
+    let mut m = Machine::new();
+    m.task();
+    m.survey.tasks[0].enabled = Some(false);
+    m.migrate().unwrap();
+    assert_eq!(m.tasks[r"\aineo\x"], "aineo.exe autostart x");
+    m.processes.set_task_enabled(true);
+    let view = crate::settings::describe_with_host(&m.home, &m.processes, "x").unwrap();
+    assert_eq!(view.toggles[0].state, "off");
+    assert_eq!(
+        toggle::set(&m.home, &m.processes, "x", "boot", true)
+            .unwrap()
+            .state,
+        "on"
+    );
+    m.restore().unwrap();
+    assert!(!m.dir.join("autostart.json").exists());
+    assert_eq!(m.tasks[r"\Old"], "原 XML");
+}
+
+#[test]
+fn 还原前核对接管备份() {
+    // 场景：迁移后自启备份与迁移记录不符，还原不得删除被替换的备份（issue #008）
+    let mut m = Machine::new();
+    m.task();
+    m.migrate().unwrap();
+    let path = m.dir.join("autostart.json");
+    fs::write(&path, r#"{"enabled":true,"original":"不匹配"}"#).unwrap();
+    assert!(m.restore().is_err());
+    assert!(path.exists() && m.dir.join("migration.json").exists());
+    assert_eq!(m.tasks[r"\aineo\x"], "aineo.exe autostart x");
+}
+
+#[test]
+fn 接管写清单失败时撤销任务变更() {
+    // 场景：接管保存清单时遇到已有临时文件，原任务和清单都恢复（issue #008）
+    let mut m = Machine::new();
+    m.task();
+    let before = m.manifest();
+    let tmp = m.dir.join("aineo.migration.tmp");
+    fs::write(&tmp, "已占用").unwrap();
+    assert!(takeover_with(&m.home.clone(), "x", None, &mut m).is_err());
+    assert_eq!(m.tasks, BTreeMap::from([(r"\Old".into(), "原 XML".into())]));
+    assert_eq!(m.manifest(), before);
+    assert!(!m.dir.join("autostart.json").exists());
+    assert_eq!(read(&tmp).unwrap(), "已占用");
 }

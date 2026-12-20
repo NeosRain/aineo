@@ -232,7 +232,17 @@ pub(super) fn new_manifest(r: &Record) -> Result<String> {
                         })
                     })
                 {
-                    *name = task.new_name.clone().into();
+                    if task.reused {
+                        table.insert(
+                            "autostart".into(),
+                            toml::Value::Table(toml::Table::from_iter([(
+                                "aineo".into(),
+                                r.id.clone().into(),
+                            )])),
+                        );
+                    } else {
+                        *name = task.new_name.clone().into();
+                    }
                 }
             }
         }
@@ -259,6 +269,7 @@ pub(super) fn validate(app: &App, r: &Record) -> Result<()> {
         return Err(invalid(&app.dir, "迁移记录与当前软件不匹配"));
     }
     check_roots(&r.from, &app.dir)?;
+    verified_backup(r)?;
     if read(&app.dir.join("aineo.toml"))? != new_manifest(r)? {
         return Err(invalid(
             &app.dir,

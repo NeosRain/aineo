@@ -5,7 +5,7 @@ import { ConfigDialog, type ConfigTarget } from "./ConfigDialog";
 import { runState } from "./runState";
 import { t } from "./i18n";
 import {
-  displayValue, parseValue, sections, shouldRestart, toggleState,
+  takeoverMessage, type Takeover, displayValue, parseValue, sections, shouldRestart, toggleState,
   type AppSettings, type Item, type Setting, type SetOutcome, type Toggle, type Value,
 } from "./model/settings";
 
@@ -100,7 +100,8 @@ function ActionRow({ id, item, disabled, notify, refresh }: {
   </div>;
 }
 
-export default function SoftwareSettings({ id, revision, running, busy, notify, restart }: {
+export default function SoftwareSettings({ takeover, setTakeover, id, revision, running, busy, notify, restart }: {
+  takeover?: Takeover; setTakeover: (value?: Takeover) => void;
   id: string; revision: number; running: boolean; busy: boolean; notify: Notify; restart: () => void;
 }) {
   const [view, setView] = useState<AppSettings>();
@@ -134,12 +135,27 @@ export default function SoftwareSettings({ id, revision, running, busy, notify, 
     refresh();
   }
 
+  async function authorize(key: string) {
+    setWriting(true);
+    setWriteError("");
+    try {
+      await runState("takeover", id, { key });
+      setTakeover();
+      refresh();
+    } catch (e) {
+      setWriteError(String(e));
+    } finally {
+      setWriting(false);
+    }
+  }
+
   async function change(item: Setting | Toggle, value: Value) {
     setWriting(true);
     setWriteError("");
     try {
       if ("state" in item) {
         const next = await runState<Toggle>("set_toggle", id, { key: item.id, on: value });
+        if (takeover?.id === id && takeover.key === item.id) setTakeover();
         setView(current => current && { ...current,
           toggles: current.toggles.map(toggle => toggle.id === next.id ? next : toggle),
         });
@@ -148,6 +164,11 @@ export default function SoftwareSettings({ id, revision, running, busy, notify, 
         saved(await runState<SetOutcome>("set_setting", id, { key: item.id, value }));
       }
     } catch (e) {
+      const hint = takeoverMessage(e);
+      if (hint && "state" in item) {
+        setTakeover({ id, key: item.id, message: hint });
+        return;
+      }
       const message = item.label + " · " + String(e);
       setWriteError(message);
       notify(message);
@@ -174,6 +195,10 @@ export default function SoftwareSettings({ id, revision, running, busy, notify, 
               input={mixed ? { role: "checkbox", "aria-checked": "mixed" } : {}}
               indicator={{ className: mixed ? "mixed-indicator" : "" }}
               onChange={(_, data) => change(toggle, data.checked)}/>
+            {takeover?.id === id && takeover.key === toggle.id && <div role="alert">
+              <p>{takeover.message}</p>
+              <button disabled={disabled} onClick={() => authorize(toggle.id)}>{t("takeover")}</button>
+            </div>}
             {toggle.parts.map((part, i) => part.error && <div key={i} role="alert">{part.error}</div>)}
           </div>;
         })}

@@ -2,11 +2,21 @@ use super::*;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub(super) enum Mode {
+    UndoMove,
+    UndoRestore,
+    Takeover,
+    Release,
     Move,
     Restore,
     /// 仅从已登记的本体复制到已删除的原目录，路径不能由调用方指定。
     RestoreCopy,
     Remove,
+}
+
+#[derive(Serialize, Clone)]
+pub(super) struct Action {
+    pub exe: PathBuf,
+    pub args: String,
 }
 
 // 步骤不从外部文件反序列化，始终由校验后的记录生成。
@@ -25,12 +35,15 @@ pub(super) enum Step {
     Create {
         task: Task,
         forward: bool,
+        action: Option<Action>,
         from: PathBuf,
         to: PathBuf,
     },
     Delete {
         name: String,
         root: PathBuf,
+        action: Option<Action>,
+        xml: Option<String>,
     },
     Com {
         path: PathBuf,
@@ -68,7 +81,11 @@ fn run_value(key: &RunKey, r: &Record) -> Result<String> {
         &rest[end..]
     ))
 }
-fn pairs(r: &Record, admin: bool, reverse: bool) -> Result<Vec<Pair>> {
+fn pairs(r: &Record, admin: bool, mode: Mode) -> Result<Vec<Pair>> {
+    let reverse = matches!(
+        mode,
+        Mode::Restore | Mode::RestoreCopy | Mode::Release | Mode::UndoMove
+    );
     let mut list = Vec::new();
     for s in r.survey.shortcuts.iter().filter(|s| s.public == admin) {
         if !s.target.starts_with(&r.from)
@@ -92,7 +109,7 @@ fn pairs(r: &Record, admin: bool, reverse: bool) -> Result<Vec<Pair>> {
         list.push((forward, back));
     }
     for (index, t) in r.survey.tasks.iter().enumerate() {
-        if t.admin != admin {
+        if t.admin != admin || (t.reused && matches!(mode, Mode::Move | Mode::UndoMove)) {
             continue;
         }
         let suffix = if index == 0 {
@@ -106,7 +123,17 @@ fn pairs(r: &Record, admin: bool, reverse: bool) -> Result<Vec<Pair>> {
         {
             return Err(invalid(&r.to, "计划任务名称无效"));
         }
+        let root = r
+            .dir()
+            .ancestors()
+            .nth(2)
+            .ok_or_else(|| invalid(r.dir(), "找不到根目录"))?;
+        let action = t.enabled.map(|_| Action {
+            exe: root.join("aineo.exe"),
+            args: format!("autostart {}", r.id),
+        });
         let create = |forward| Step::Create {
+            action: action.clone(),
             task: t.clone(),
             forward,
             from: r.from.clone(),
@@ -117,12 +144,16 @@ fn pairs(r: &Record, admin: bool, reverse: bool) -> Result<Vec<Pair>> {
             Step::Delete {
                 name: t.new_name.clone(),
                 root: r.to.clone(),
+                action: action.clone(),
+                xml: None,
             },
         ));
         list.push((
             Step::Delete {
                 name: t.old_name.clone(),
                 root: r.from.clone(),
+                action: None,
+                xml: Some(t.old_xml.clone()),
             },
             create(false),
         ));
@@ -160,7 +191,7 @@ fn pairs(r: &Record, admin: bool, reverse: bool) -> Result<Vec<Pair>> {
     }
     Ok(list)
 }
-fn undo(
+pub(super) fn undo(
     host: &mut dyn Host,
     r: &Record,
     done: Vec<Step>,
@@ -171,9 +202,9 @@ fn undo(
     }
     error
 }
-fn apply(host: &mut dyn Host, r: &Record, admin: bool, reverse: bool) -> Result<Vec<Step>> {
+pub(super) fn apply(host: &mut dyn Host, r: &Record, admin: bool, mode: Mode) -> Result<Vec<Step>> {
     let mut done = Vec::new();
-    for (step, inverse) in pairs(r, admin, reverse)? {
+    for (step, inverse) in pairs(r, admin, mode)? {
         if let Err(e) = host.apply(&step) {
             let path = match &step {
                 Step::Link { link, .. } => link.path.as_path(),
@@ -188,10 +219,13 @@ fn apply(host: &mut dyn Host, r: &Record, admin: bool, reverse: bool) -> Result<
     Ok(done)
 }
 pub(super) fn admin_steps(host: &mut dyn Host, app: &App, r: &Record, mode: Mode) -> Result<()> {
+    if matches!(mode, Mode::Takeover | Mode::Release) {
+        return admin_takeover(host, app, r, mode);
+    }
     validate(app, r)?;
     let record = app.dir.join("migration.json");
     // 还原复制和删除只能使用正式记录，不能使用迁移中的临时文件。
-    let path = if matches!(mode, Mode::Move | Mode::Restore) && checked_child(&record)?.is_none() {
+    let path = if matches!(mode, Mode::Move | Mode::UndoMove) && checked_child(&record)?.is_none() {
         app.dir.join(".migration.pending")
     } else {
         record
@@ -212,14 +246,14 @@ pub(super) fn admin_steps(host: &mut dyn Host, app: &App, r: &Record, mode: Mode
         let payload = app.dir.join("app");
         let copied = host.copy(&payload, &r.from)?;
         // 组件登记与任务恢复必须在文件就位后执行。失败时只撤销这一批创建且未改动的目录。
-        if let Err(e) = apply(host, r, true, true) {
+        if let Err(e) = apply(host, r, true, mode) {
             return Err(rollback(&r.from, e, remove_copy(host, r, &copied)));
         }
         return Ok(());
     }
     registry::check_tree(&r.to)?;
     registry::check_tree(&r.from)?;
-    apply(host, r, true, mode == Mode::Restore).map(|_| ())
+    apply(host, r, true, mode).map(|_| ())
 }
 pub(super) fn remove_copy(host: &dyn Host, r: &Record, copied: &str) -> Result<()> {
     if fingerprint(&r.from)? != copied {
@@ -234,17 +268,24 @@ pub(super) fn transaction(
     commit: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let reverse = mode != Mode::Move;
-    let admin = r.admin() || mode == Mode::RestoreCopy;
-    let done = apply(host, r, false, reverse)?;
+    let admin = r.admin(mode) || mode == Mode::RestoreCopy;
+    let done = apply(host, r, false, mode)?;
     if admin && let Err(e) = host.elevate(r, mode) {
         return Err(undo(host, r, done, e));
     }
     if let Err(mut e) = commit() {
-        if r.admin() {
+        if r.admin(mode) {
             e = rollback(
                 r.dir(),
                 e,
-                host.elevate(r, if reverse { Mode::Move } else { Mode::Restore }),
+                host.elevate(
+                    r,
+                    if reverse {
+                        Mode::UndoRestore
+                    } else {
+                        Mode::UndoMove
+                    },
+                ),
             )
         }
         return Err(undo(host, r, done, e));

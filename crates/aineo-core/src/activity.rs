@@ -127,6 +127,9 @@ pub(crate) fn tracked_outcome<T>(
         ));
     }
     result.map_err(|e| {
+        if matches!(e, crate::registry::Error::NeedsTakeover) {
+            return e;
+        }
         invalid(
             &home.apps_dir().join(id),
             format!("软件「{id}」{action} 失败：{e}"),

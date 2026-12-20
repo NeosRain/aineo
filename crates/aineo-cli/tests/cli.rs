@@ -528,3 +528,138 @@ fn 启动只向声明连接的软件注入() {
     assert_eq!(run(""), Some(0));
     assert_eq!(run(api), Some(42));
 }
+
+#[test]
+fn 最高权限开关提示接管() {
+    // 场景：普通权限关闭最高权限任务，CLI 失败并输出中文接管提示（issue #008）
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id='x'
+name='X'
+[run]
+program='x.exe'
+cwd='app'
+[source]
+kind='copy'
+[[toggle]]
+id='enabled'
+label='开关'
+controls=['autostart']
+autostart={schtask='Old'}"#,
+    )
+    .unwrap();
+    // 仅在临时系统目录模拟只读查询，不访问真实任务。
+    let ps = root.join("System32/WindowsPowerShell/v1.0");
+    fs::create_dir_all(&ps).unwrap();
+    let src = root.join("query.rs");
+    fs::write(
+        &src,
+        r#"fn main() {
+        let query=std::env::args().last().unwrap();
+        if query.contains("Get-ScheduledTask") && query.contains("RunLevel") {
+            println!("False");
+        } else if query.contains(".Enabled") { println!("True"); }
+    }"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .arg(src)
+            .arg("-o")
+            .arg(ps.join("powershell.exe"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_aineo"))
+        .env("AINEO_HOME", root)
+        .env("SystemRoot", root)
+        .args(["toggle", "x", "enabled", "off"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("接管自启") && !error.contains('�'),
+        "{error}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn 隐藏自启命令按标记后台启动() {
+    // 场景：计划任务调用隐藏命令时，关闭返回成功，开启按入口启动并写运行记录（issue #008）
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id='x'
+name='X'
+[run]
+program='cmd.exe'
+args=['/d','/c','exit 0']
+cwd='.'
+[source]
+kind='copy'
+[[toggle]]
+id='boot'
+label='开机自启'
+controls=['autostart']
+autostart={aineo='x'}"#,
+    )
+    .unwrap();
+    let state = dir.join("autostart.json");
+    let record = dir.join("logs/run.json");
+    fs::write(&state, r#"{"enabled":false}"#).unwrap();
+    let disabled = aineo(tmp.path(), &["autostart", "x"]);
+    assert!(disabled.status.success(), "{disabled:?}");
+    assert!(!record.exists());
+    fs::write(&state, r#"{"enabled":true}"#).unwrap();
+    let enabled = aineo(tmp.path(), &["autostart", "x"]);
+    assert!(enabled.status.success(), "{enabled:?}");
+    let data: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(data["program"], "cmd.exe");
+    assert!(
+        !String::from_utf8(aineo(tmp.path(), &["--help"]).stdout)
+            .unwrap()
+            .contains("autostart")
+    );
+}
+
+#[test]
+fn 接管命令要求明确指定开关() {
+    // 场景：接管参数和 on/off 互斥，指定非计划任务开关时不触发提权（issue #008）
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("aineo.toml"),"id='x'\nname='X'\n[run]\nprogram='x.exe'\ncwd='.'\n[source]\nkind='copy'\n[[toggle]]\nid='boot'\nlabel='开机自启'\ncontrols=['autostart']\nautostart={run_key='x'}").unwrap();
+    let out = aineo(tmp.path(), &["toggle", "x", "boot", "--takeover"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("没有可接管的计划任务")
+    );
+    for args in [
+        vec!["toggle", "x", "boot", "off", "--takeover"],
+        vec!["toggle", "x", "boot"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aineo"))
+            .env("AINEO_HOME", tmp.path())
+            .env("SystemRoot", tmp.path())
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("命令参数错误")
+        );
+    }
+}
