@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "decorations": false,
         "title": "aineo",
         "width": 1140,

@@ -85,7 +85,7 @@ pub(crate) fn checked_child(path: &Path) -> Result<Option<fs::Metadata>> {
     Ok(Some(meta))
 }
 
-fn apps_dir(home: &Home) -> Result<Option<PathBuf>> {
+pub(crate) fn apps_dir(home: &Home) -> Result<Option<PathBuf>> {
     let Some(root) = optional(&home.root, dunce::canonicalize(&home.root))? else {
         return Ok(None);
     };
@@ -415,6 +415,7 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
     let apps = prepare_apps(home, &src)?;
     let dir = apps.join(&id);
     let manifest = Manifest {
+        tray: false,
         api: None,
         migrate: None,
         migrated_from: None,

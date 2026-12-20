@@ -68,6 +68,7 @@ pub fn list(home: &Home) -> ListView {
 
 #[derive(Serialize)]
 pub struct AppDetail {
+    pub tray: bool,
     #[serde(flatten)]
     pub app: AppView,
     pub dir: PathBuf,
@@ -102,6 +103,7 @@ pub fn detail(home: &Home, id: &str) -> Result<AppDetail, String> {
     let source_location = source_location(&dir, &manifest.source);
     let logs = aineo_core::logs::tail(home, id, 200).map_err(|e| e.to_string())?;
     Ok(AppDetail {
+        tray: manifest.tray,
         dir,
         program: manifest.run.program.clone(),
         args: manifest.run.args.clone(),

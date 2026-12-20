@@ -218,6 +218,7 @@ pub fn install(home: &Home, spec: &str, options: InstallOptions) -> Result<App> 
             }
         };
         let manifest = Manifest {
+            tray: false,
             api: None,
             migrate: None,
             migrated_from: None,

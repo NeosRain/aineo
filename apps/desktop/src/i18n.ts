@@ -49,7 +49,8 @@ const zhCN = {
   apiTest:"检测", apiTesting:"检测中…", noApi:"不使用", incompatible:"类型不匹配",
   apiFollow:"跟随默认（当前：{name}）", apiRemove:"将删除连接和已存的 key，指定此连接的软件将跟随默认。",
   apiSaved:"连接信息已保存，请重新编辑以设置 key。", apiHint:"仅对声明使用 API 的软件生效。更改会在下次启动时生效。",
-  connection:"API 连接", tray:"托盘收纳", autostart:"开机自启",
+  connection:"API 连接", tray:"托盘", autostart:"开机自启", closeToTray:"关闭主窗口时隐藏到托盘",
+  startWithWindows:"随 Windows 启动并驻留托盘", fold:"收进托盘溢出区",
   "app.placeholder": "aineo · 界面开发中",
 } as const;
 

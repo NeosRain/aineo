@@ -34,7 +34,7 @@ pub fn remove_old(home: &Home, id: &str) -> Result<()> {
     remove_with(home, id, &mut Windows)
 }
 pub fn teardown(home: &Home, restore: bool) -> Result<Option<PathBuf>> {
-    teardown_with(home, restore, &mut Windows)
+    teardown_with(home, restore, &mut Windows, &toggle::SystemHost)
 }
 
 /// 远程调用不能弹 UAC。
@@ -45,7 +45,7 @@ pub fn restore_unattended(home: &Home, id: &str) -> Result<()> {
     restore_with(home, id, &mut Windows, false).map(|_| ())
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Debug, Serialize)]
 pub struct MigrationPlan {
@@ -154,7 +154,7 @@ fn stopped(home: &Home, id: &str, host: &dyn Host) -> Result<()> {
     Ok(())
 }
 
-fn lock(dir: &Path) -> Result<fs::File> {
+pub(crate) fn lock(dir: &Path) -> Result<fs::File> {
     let path = dir.join("migration.lock");
     checked_child(&path)?;
     let file = fs::File::options()
@@ -460,7 +460,13 @@ fn restore_with(home: &Home, id: &str, host: &mut dyn Host, interactive: bool) -
     Ok(r)
 }
 
-fn teardown_with(home: &Home, restore: bool, host: &mut dyn Host) -> Result<Option<PathBuf>> {
+fn teardown_with(
+    home: &Home,
+    restore: bool,
+    host: &mut dyn Host,
+    icons: &dyn crate::tray::Host,
+) -> Result<Option<PathBuf>> {
+    crate::tray::restore_all(home, icons)?;
     // 便携版未创建自身的安装项。偏好与软件目录必须保留，程序由用户退出后移除。
     if !restore {
         return Ok(None);

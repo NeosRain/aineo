@@ -9,7 +9,7 @@ use aineo_core::{
     manifest::Kind,
     migrate, prefs,
     registry::{self, RegisterOptions},
-    scaffold, settings, toggle,
+    scaffold, settings, toggle, tray,
 };
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -23,7 +23,22 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum TrayCommand {
+    /// 将未适配软件的托盘图标收进溢出区或恢复原状
+    Fold {
+        id: String,
+        #[arg(value_parser=["on","off"])]
+        state: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
+    /// 查看托盘菜单或调整溢出区
+    Tray {
+        #[command(subcommand)]
+        command: Option<TrayCommand>,
+    },
     /// 管理 API 连接
     #[command(subcommand)]
     Api(api::Api),
@@ -222,6 +237,12 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Tray { command } => match command {
+            None => println!("{}", serde_json::to_string_pretty(&tray::menu(&home))?),
+            Some(TrayCommand::Fold { id, state }) => {
+                tray::fold(&home, &toggle::SystemHost, &id, state == "on")?
+            }
+        },
         Command::Api(cmd) => api::run(&home, cmd)?,
         Command::Migrate {
             id,

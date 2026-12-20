@@ -458,6 +458,14 @@ impl Server {
         Ok(json!(guide::GUIDE).to_string())
     }
     #[tool(
+        description = "读取托盘菜单，包含运行状态、托管支持和可用的菜单项",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_tray_menu(&self) -> Result<String, String> {
+        self.read(|home| Ok(json!(aineo_core::tray::menu(home))))
+            .await
+    }
+    #[tool(
         description = "列出已登记的软件、运行状态和扫描错误",
         annotations(read_only_hint = true)
     )]

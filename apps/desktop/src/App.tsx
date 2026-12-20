@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ThemePreference } from "./model/theme";
 import { getVersion } from "@tauri-apps/api/app";
-import { SpinButton } from "@fluentui/react-components";
+import { SpinButton, Switch } from "@fluentui/react-components";
 import { parseValue, validBackupKeep } from "./model/settings";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   Add20Regular, Bot20Regular, CompassNorthwest20Regular,
   Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
@@ -23,7 +24,8 @@ const pages = { library: Library20Regular, discover: CompassNorthwest20Regular,
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
-export type Prefs = { categories: string[]; backup_keep: number; theme: ThemePreference };
+export type Prefs = { categories: string[]; backup_keep: number; theme: ThemePreference;
+  close_to_tray: boolean; start_with_windows: boolean };
 type Preferences = { prefs?: Prefs; setPrefs: (prefs: Prefs) => void };
 type Notice = { notify: (message: string) => void };
 
@@ -82,8 +84,9 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
     await savePreference({ backupKeep });
   }
 
-  async function savePreference(args: { theme: ThemePreference } | { backupKeep: number }) {
-    const command = "theme" in args ? "set_theme" : "set_prefs";
+  async function savePreference(args: { theme: ThemePreference } | { backupKeep: number }
+    | { closeToTray: boolean; startWithWindows: boolean }) {
+    const command = "theme" in args ? "set_theme" : "backupKeep" in args ? "set_prefs" : "set_tray_prefs";
     setPrefError("");
     setSaving(true);
     try {
@@ -104,6 +107,18 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
         </label>)}
       </div>}
     </section>
+    {prefs && <section><h3>{t("tray")}</h3>
+      <div className="setting-row">
+        <div className="setting-label">{t("closeToTray")}</div>
+        <Switch aria-label={t("closeToTray")} checked={prefs.close_to_tray} disabled={saving}
+          onChange={(_, data) => savePreference({ closeToTray: data.checked, startWithWindows: prefs.start_with_windows })}/>
+      </div>
+      <div className="setting-row">
+        <div className="setting-label">{t("startWithWindows")}</div>
+        <Switch aria-label={t("startWithWindows")} checked={prefs.start_with_windows} disabled={saving}
+          onChange={(_, data) => savePreference({ closeToTray: prefs.close_to_tray, startWithWindows: data.checked })}/>
+      </div>
+    </section>}
     {prefError && <div role="alert">{prefError}</div>}
     <section><h3>{t("backups")}</h3>
       <div className="setting-row">
@@ -143,8 +158,6 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
       <dt>{t("version")}</dt><dd>{info[1]}</dd>
     </dl>}
     <ApiConnections/>
-    <section><h3>{t("tray")}</h3></section>
-    <section><h3>{t("autostart")}</h3></section>
     <Teardown notify={notify}/>
   </div>;
 }
@@ -163,6 +176,27 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [revision, refresh] = useState(0);
   const [toast, notify] = useState("");
   const PageIcon = pages[page];
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const subscriptions = [
+      listen<string>("tray-error", e => notify(e.payload)),
+      listen("tray-changed", () => refresh(n => n + 1)),
+      listen<string>("tray-detail", e => {
+        setPage("library");
+        setQuery("");
+        setView(undefined);
+        select(e.payload);
+        refresh(n => n + 1);
+      }),
+    ];
+    for (const subscription of subscriptions) subscription.catch(e => notify(String(e)));
+    return () => {
+      for (const subscription of subscriptions) {
+        subscription.then(unlisten => unlisten()).catch(e => console.error(e));
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -223,8 +257,8 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const visible = groups.flatMap(group => group.apps);
   const selected = pickSelected(visible, current);
   useEffect(() => {
-    if (prefs && page === "library") select(selected);
-  }, [prefs, page, selected]);
+    if (view && prefs && page === "library") select(selected);
+  }, [prefs, page, selected, view]);
 
   return <div className="shell">
     <Titlebar notify={notify}/>

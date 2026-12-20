@@ -1,6 +1,15 @@
 use super::*;
+use crate::tray::tests::Icons;
 use crate::{registry::RegisterOptions, toggle::tests::Fake};
 use std::collections::BTreeMap;
+
+pub(crate) fn teardown_with_tray(
+    home: &Home,
+    restore: bool,
+    icons: &dyn crate::tray::Host,
+) -> Result<Option<PathBuf>> {
+    super::teardown_with(home, restore, &mut Machine::new(), icons)
+}
 
 struct Machine {
     _tmp: tempfile::TempDir,
@@ -125,7 +134,7 @@ fn 卸载还原单个失败不影响其他软件() {
     let bad = m.home.apps_dir().join("bad");
     fs::create_dir(&bad).unwrap();
     fs::write(bad.join("aineo.toml"), "[").unwrap();
-    assert!(teardown_with(&m.home.clone(), true, &mut m).is_err());
+    assert!(teardown_with(&m.home.clone(), true, &mut m, &Icons::default()).is_err());
     assert!(!m.dir.join("app").exists());
     let note = fs::read_to_string(m.home.root.join("aineo 还原说明.md")).unwrap();
     assert!(note.contains("bad") && note.contains("测试 old"));
@@ -451,7 +460,7 @@ fn 卸载还原全部并写说明() {
     m.link("a.lnk", true);
     m.component();
     m.migrate().unwrap();
-    teardown_with(&m.home.clone(), true, &mut m).unwrap();
+    teardown_with(&m.home.clone(), true, &mut m, &Icons::default()).unwrap();
     let note = fs::read_to_string(m.home.root.join("aineo 还原说明.md")).unwrap();
     for word in ["测试 old", "other", "a.lnk", r"\Old", "cam.dll"] {
         assert!(note.contains(word), "{note}");
@@ -465,7 +474,7 @@ fn 卸载保留不动软件() {
     // 场景：选择保留，迁移记录与副本保持不变
     let mut m = Machine::new();
     m.migrate().unwrap();
-    teardown_with(&m.home.clone(), false, &mut m).unwrap();
+    teardown_with(&m.home.clone(), false, &mut m, &Icons::default()).unwrap();
     assert!(m.dir.join("app/x.exe").exists());
     assert!(m.dir.join("migration.json").exists());
 }
@@ -476,8 +485,8 @@ fn 再次卸载保留上次还原说明() {
     let mut m = Machine::new();
     m.migrate().unwrap();
     let home = m.home.clone();
-    teardown_with(&home, true, &mut m).unwrap();
-    teardown_with(&home, true, &mut m).unwrap();
+    teardown_with(&home, true, &mut m, &Icons::default()).unwrap();
+    teardown_with(&home, true, &mut m, &Icons::default()).unwrap();
     assert!(
         fs::read_to_string(home.root.join("aineo 还原说明.md"))
             .unwrap()
