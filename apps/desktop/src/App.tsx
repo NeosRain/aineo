@@ -13,6 +13,7 @@ import {
   Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
 import { decide, type Link } from "./model/link";
+import { ProfileImport } from "./Profiles";
 import { Discover } from "./Discover";
 import { ActivityPage } from "./Activity";
 import { ApiConnections } from "./ApiConnections";
@@ -204,6 +205,7 @@ function Settings({ notify, prefs, setPrefs, report, checking, check }: Notice &
 }
 
 export function App({ prefs, setPrefs, themeError }: Preferences & { themeError: string }) {
+  const [dropped, setDropped] = useState<string>();
   const [activityApp, setActivityApp] = useState("");
   const [page, setPage] = useState<Page>("library");
   const categories = prefs?.categories ?? [];
@@ -283,6 +285,10 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     }).catch(e => notify(String(e)));
     const subscriptions = [
       links,
+      listen<{ Ok: string } | { Err: string }>("profile-drop", ({ payload }) => {
+        if ("Err" in payload) notify(payload.Err);
+        else setDropped(payload.Ok);
+      }),
       listen<string>("tray-error", e => notify(e.payload)),
       listen("tray-changed", () => refresh(n => n + 1)),
       listen<string>("tray-detail", e => showDetail(e.payload)),
@@ -427,6 +433,11 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}
       </>}
     </main>
+    {dropped !== undefined && <ProfileImport text={dropped} close={() => setDropped(undefined)}
+      applied={(id, message) => {
+        setQuery(""); setView(undefined); select(id); setPage("library");
+        refresh(n => n + 1); notify(message);
+      }}/>}
     {adding && <AddDialog close={added => {
       setAdding(false);
       if (added) { refresh(n => n + 1); notify(t("installed")); setQuery(""); select(null); }

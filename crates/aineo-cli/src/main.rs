@@ -9,7 +9,7 @@ use aineo_core::{
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
     manifest::Kind,
-    migrate, prefs,
+    migrate, prefs, profile,
     registry::{self, RegisterOptions},
     scaffold, settings, toggle, tray,
 };
@@ -32,6 +32,33 @@ enum TrayCommand {
         #[arg(value_parser=["on","off"])]
         state: String,
     },
+}
+
+#[derive(Subcommand)]
+enum ProfileCommand {
+    /// 导出配置方案，省略 -o 时输出 TOML
+    Export {
+        id: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// 对比配置方案
+    Preview { id: String, file: PathBuf },
+    /// 对比并确认套用配置方案
+    Apply {
+        id: String,
+        file: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 撤回最近一次套用
+    Undo { id: String },
+    /// 查看目录推荐方案
+    List { id: String },
 }
 
 #[derive(Subcommand)]
@@ -59,6 +86,9 @@ enum Command {
     /// 软件目录
     #[command(subcommand)]
     Catalog(Catalog),
+    /// 管理配置方案
+    #[command(subcommand)]
+    Profile(ProfileCommand),
     /// 查看最近动态
     Activity {
         #[arg(long)]
@@ -256,6 +286,91 @@ enum Command {
     Version,
 }
 
+fn run_profile(home: &Home, action: ProfileCommand) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        ProfileCommand::Export {
+            id,
+            output,
+            name,
+            description,
+        } => {
+            let text = profile::export(
+                home,
+                &id,
+                name.as_deref().unwrap_or(&id),
+                &description,
+                None,
+            )?;
+            if let Some(path) = output {
+                std::fs::write(&path, text)
+                    .map_err(|e| format!("软件「{id}」无法导出到「{}」：{e}", path.display()))?;
+            } else {
+                print!("{text}");
+            }
+        }
+        ProfileCommand::Undo { id } => {
+            profile::undo(home, &id)?;
+            println!("已撤回「{id}」最近一次套用的方案");
+        }
+        ProfileCommand::List { id } => {
+            for item in catalog::profiles(home, &id)? {
+                println!("{}  {}  {}", item.file, item.name, item.description);
+            }
+        }
+        ProfileCommand::Preview { ref id, ref file }
+        | ProfileCommand::Apply {
+            ref id, ref file, ..
+        } => {
+            let text = std::fs::read_to_string(file)
+                .map_err(|e| format!("软件「{id}」无法读取「{}」：{e}", file.display()))?;
+            let p = profile::parse(&text)
+                .map_err(|e| format!("软件「{id}」方案「{}」：{e}", file.display()))?;
+            println!("方案「{}」({}) → {id}", p.name, p.app);
+            let rows = profile::preview(home, id, &p)?;
+            for r in &rows {
+                println!(
+                    "{}  {} ({})  {} → {}  {}",
+                    r.status,
+                    r.label,
+                    r.key,
+                    r.current,
+                    r.wanted,
+                    r.reason.as_deref().unwrap_or("")
+                );
+            }
+            if let ProfileCommand::Apply { yes, .. } = action {
+                if !rows.iter().any(|r| r.status == "change") {
+                    println!("无需套用");
+                    return Ok(());
+                }
+                if !yes {
+                    eprintln!("确认备份并套用到「{id}」？[y/N]");
+                    let mut input = String::new();
+                    std::io::stdin().read_line(&mut input)?;
+                    if !matches!(
+                        input.trim().to_ascii_lowercase().as_str(),
+                        "y" | "yes" | "是"
+                    ) {
+                        println!("已取消");
+                        return Ok(());
+                    }
+                }
+                let result = profile::apply(home, id, &p)?;
+                println!(
+                    "已套用 {} 项{}",
+                    result.changed,
+                    if result.needs_restart {
+                        "，需要重启软件"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let command = match Cli::try_parse() {
         Ok(cli) => cli.command,
@@ -304,6 +419,7 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 dir.display()
             );
         }
+        Command::Profile(action) => run_profile(&home, action)?,
         Command::Catalog(action) => match action {
             Catalog::Build { dir } => {
                 catalog::write_index(&dir)?;

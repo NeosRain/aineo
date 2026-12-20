@@ -29,12 +29,14 @@ catalog_url = "https://raw.githubusercontent.com/NeosRain/aineo-catalog/main/"
 
 ## 投稿和构建
 
-向独立仓库 [NeosRain/aineo-catalog](https://github.com/NeosRain/aineo-catalog) 提交 PR。仓库只存清单和生成的目录索引，软件本体由上游 GitHub Release 提供。
+向独立仓库 [NeosRain/aineo-catalog](https://github.com/NeosRain/aineo-catalog) 提交 PR。仓库存放清单、推荐方案和生成的目录索引，软件本体由上游 GitHub Release 提供。
 
 ```text
 apps/
 └── tool/
-    └── aineo.toml
+    ├── aineo.toml
+    └── profiles/
+        └── quiet.toml
 index.json
 ```
 
@@ -92,6 +94,14 @@ aineo catalog build .
 ```
 
 未填主分类或主页时，相应字段为 `null`。未填标签时为 `[]`。可选的 `asset` 和 `entry` 只在指定时出现。
+
+## 推荐方案
+
+可选的 `apps/<id>/profiles/*.toml` 使用[配置方案格式](manifest.md#配置方案)。`catalog check` 和 `catalog build` 会解析每份方案，检查版本及 `app` 是否与软件文件夹名一致。投稿前核对设置项 ID、选项和数值范围，移除个人信息、路径、凭据和 API 连接。
+
+索引版本仍为 1。每个软件的 `profiles` 数组按文件路径排序。每项包括 `file`（如 `apps/tool/profiles/quiet.toml`）、`name`、`description` 和按原始字节计算的 `sha256`。旧索引省略该数组时视为空。安装软件不会自动套用方案。
+
+在详情页点「推荐方案」，或运行 `aineo profile list tool` 查看列表。桌面和 MCP 只下载该软件在索引中列出的文件，先核对 SHA256，再解析并检查软件 ID。摘要不符时停止，请刷新目录后重新核对。
 
 ## 安装校验
 

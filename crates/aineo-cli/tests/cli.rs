@@ -838,3 +838,46 @@ fn 命令行开关自动检查更新() {
         );
     }
 }
+
+#[test]
+fn 命令行套用与撤回方案() {
+    // 场景：命令行确认套用后改值，再撤回还原原文
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(aineo(root, &["new", "sample"]).status.success());
+    let dir = root.join("apps/sample");
+    common::add_toggle(&dir);
+    let path = dir.join("config/ui.json");
+    fs::write(&path, r#"{"enabled":true}"#).unwrap();
+    let file = root.join("sample.aineo-profile");
+    fs::write(
+        &file,
+        "version=1\napp='sample'\nname='关闭'\ndescription=''\n[settings]\nenabled=false",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = aineo(root, args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    let f = file.to_str().unwrap();
+    let preview = run(&["profile", "preview", "sample", f]);
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("enabled"));
+    let cancel = run(&["profile", "apply", "sample", f]);
+    assert!(String::from_utf8_lossy(&cancel.stdout).contains("change"));
+    assert!(String::from_utf8_lossy(&cancel.stderr).contains("确认"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"enabled":true}"#);
+    run(&["profile", "apply", "sample", f, "--yes"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["enabled"],
+        false
+    );
+    run(&["profile", "undo", "sample"]);
+    assert_eq!(fs::read_to_string(path).unwrap(), r#"{"enabled":true}"#);
+    run(&["profile", "export", "sample", "-o", f, "--name", "示例"]);
+    assert!(fs::read_to_string(file).unwrap().contains("示例"));
+}

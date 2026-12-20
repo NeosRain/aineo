@@ -1,4 +1,4 @@
-//! 软件目录。索引只描述上游与清单，安装前另行核对两份摘要。
+//! 软件目录。清单与推荐方案分别按索引校验，安装前另行核对上游资产摘要。
 use crate::{
     home::Home,
     install::repository,
@@ -33,6 +33,89 @@ pub struct Entry {
     pub entry: Option<String>,
     pub manifest: String,
     pub manifest_sha256: String,
+    #[serde(default)]
+    pub profiles: Vec<ProfileRef>,
+}
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct ProfileRef {
+    pub file: String,
+    pub name: String,
+    pub description: String,
+    pub sha256: String,
+}
+
+fn valid_file(id: &str, file: &str) -> bool {
+    file.strip_prefix(&format!("apps/{id}/profiles/"))
+        .and_then(|f| f.strip_suffix(".toml"))
+        .is_some_and(|stem| {
+            !stem.is_empty()
+                && !stem.contains(['/', '\\', ':', '%', '?', '#'])
+                && !stem.chars().any(char::is_control)
+        })
+}
+
+fn parse_profile(bytes: &[u8], id: &str, path: &Path) -> Result<crate::profile::Profile> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|e| invalid(path, format!("方案编码错误：{e}")))?;
+    let p = crate::profile::parse(text).map_err(|e| invalid(path, e.to_string()))?;
+    if p.app != id {
+        return Err(invalid(path, format!("方案的软件 ID 必须为「{id}」")));
+    }
+    Ok(p)
+}
+
+fn build_profiles(dir: &Path, id: &str) -> Result<Vec<ProfileRef>> {
+    let mut profiles = vec![];
+    if checked_child(dir)?.is_none() {
+        return Ok(profiles);
+    }
+    for entry in fs::read_dir(dir).map_err(io_error(dir))? {
+        let entry = entry.map_err(io_error(dir))?;
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let file = format!("apps/{id}/profiles/{}", entry.file_name().to_string_lossy());
+        if !valid_file(id, &file) || !checked_child(&path)?.is_some_and(|m| m.is_file()) {
+            return Err(invalid(&path, "方案文件路径无效"));
+        }
+        let bytes = fs::read(&path).map_err(io_error(&path))?;
+        let p = parse_profile(&bytes, id, &path)?;
+        profiles.push(ProfileRef {
+            file,
+            name: p.name,
+            description: p.description,
+            sha256: hex::encode(Sha256::digest(&bytes)),
+        });
+    }
+    profiles.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok(profiles)
+}
+
+fn recommendations(index: Index, id: &str) -> Vec<ProfileRef> {
+    index
+        .apps
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| e.profiles)
+        .unwrap_or_default()
+}
+pub fn profiles(home: &Home, id: &str) -> Result<Vec<ProfileRef>> {
+    Ok(recommendations(fetch(home, false)?, id))
+}
+
+pub fn profile(home: &Home, id: &str, file: &str) -> Result<crate::profile::Profile> {
+    let base = base_url(home)?;
+    let path = Path::new(file);
+    let item = recommendations(fetch_from(home, &base, false)?, id)
+        .into_iter()
+        .find(|p| p.file == file)
+        .ok_or_else(|| invalid(path, format!("软件「{id}」没有这份推荐方案")))?;
+    let bytes = download(&base, file)?;
+    if !hex::encode(Sha256::digest(&bytes)).eq_ignore_ascii_case(&item.sha256) {
+        return Err(invalid(path, "方案 SHA256 校验失败"));
+    }
+    parse_profile(&bytes, id, path)
 }
 
 fn valid_repo(repo: &str) -> bool {
@@ -98,6 +181,7 @@ fn parse(bytes: &[u8], id: &str, path: &Path, expected: Option<&str>) -> Result<
         entry,
         manifest: format!("apps/{id}/aineo.toml"),
         manifest_sha256,
+        profiles: vec![],
     };
     Ok((item, m))
 }
@@ -116,7 +200,9 @@ pub fn build(dir: &Path) -> Result<Index> {
         let path = folder.path().join("aineo.toml");
         checked_child(&path)?;
         let bytes = fs::read(&path).map_err(io_error(&path))?;
-        apps.push(parse(&bytes, &folder.file_name().to_string_lossy(), &path, None)?.0);
+        let mut entry = parse(&bytes, &folder.file_name().to_string_lossy(), &path, None)?.0;
+        entry.profiles = build_profiles(&folder.path().join("profiles"), &entry.id)?;
+        apps.push(entry);
     }
     apps.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Index {
@@ -177,6 +263,18 @@ fn validate(index: &Index, path: &Path) -> Result<()> {
     }
     let mut seen = std::collections::HashSet::new();
     for a in &index.apps {
+        let mut files = std::collections::HashSet::new();
+        if a.profiles.iter().any(|r| {
+            !valid_file(&a.id, &r.file)
+                || !files.insert(&r.file)
+                || r.sha256.len() != 64
+                || !r.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err(invalid(
+                path,
+                format!("软件「{}」的推荐方案无效或重复", a.id),
+            ));
+        }
         if !crate::id::is_valid_id(&a.id)
             || !seen.insert(&a.id)
             || !valid_repo(&a.repo)
@@ -264,7 +362,7 @@ pub fn install_selected(
 ) -> Result<registry::App> {
     let base = base_url(home)?;
     let index = fetch_from(home, &base, false)?;
-    let item = index
+    let mut item = index
         .apps
         .into_iter()
         .find(|a| a.id == id)
@@ -275,6 +373,8 @@ pub fn install_selected(
     }
     let bytes = download(&base, &item.manifest)?;
     let (actual, manifest) = parse(&bytes, id, path, Some(&item.manifest_sha256))?;
+    // 方案索引独立于清单，不参与安装比对。
+    item.profiles.clear();
     if actual != item {
         return Err(invalid(path, "目录清单与索引条目不一致"));
     }

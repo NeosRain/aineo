@@ -147,6 +147,10 @@ pub(crate) fn save(home: &Home, app: &App, c: &ConfigFile, bytes: &[u8]) -> Resu
         .filter(|b| b.name != backup.name)
         .skip(keep - 1)
     {
+        // 最近一次套用的撤回副本在新方案提交前仍须可用。
+        if crate::profile::pinned(app, &c.id, &old.name)? {
+            continue;
+        }
         let path = dir.join(old.name);
         fs::remove_file(&path).map_err(io_error(&path))?;
     }

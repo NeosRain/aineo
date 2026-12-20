@@ -117,13 +117,17 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有三十三个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有三十七个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 33);
+    assert_eq!(tools.len(), 37);
     for name in [
         "check_updates",
+        "list_profiles",
+        "preview_profile",
+        "apply_profile",
+        "undo_profile",
         "search_catalog",
         "list_connections",
         "set_app_connection",
@@ -166,6 +170,8 @@ fn 列出全部工具() {
                 name,
                 "list_apps"
                     | "check_updates"
+                    | "list_profiles"
+                    | "preview_profile"
                     | "search_catalog"
                     | "list_connections"
                     | "test_connection"
@@ -536,4 +542,26 @@ fn 搜索软件目录() {
         json!([])
     );
     assert!(!client.tmp.path().join("apps").exists());
+}
+
+#[test]
+fn 助手套用方案记来源() {
+    // 场景：客户端套用配置型开关，动态只记一条，来源为握手时的客户端名
+    let mut c = Client::connect();
+    c.ok("create_app", json!({"name":"sample"}));
+    let dir = c.tmp.path().join("apps/sample");
+    common::add_toggle(&dir);
+    fs::write(dir.join("config/ui.json"), r#"{"enabled":true}"#).unwrap();
+    let args = json!({"id":"sample","profile_text":"version=1\napp='sample'\nname='关闭'\ndescription=''\n[toggles]\nswitch=false"});
+    c.ok("apply_profile", args.clone());
+    let records = c.ok("recent_activity", json!({}));
+    assert_eq!(records[0]["action"], "apply_profile");
+    assert_eq!(records[0]["actor"], "mcp:test-agent");
+    assert_eq!(records[1]["action"], "create_app");
+    assert_eq!(c.ok("preview_profile", args)[0]["status"], "same");
+    c.ok("undo_profile", json!({"id":"sample"}));
+    assert_eq!(
+        c.ok("recent_activity", json!({}))[0]["action"],
+        "undo_profile"
+    );
 }

@@ -10,6 +10,7 @@ import {
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { updateTarget, type AppUpdate } from "./model/updates";
 import { t } from "./i18n";
+import { Profiles } from "./Profiles";
 import { Migration } from "./Migration";
 import { Timeline } from "./Activity";
 import { AppApi } from "./AppApi";
@@ -178,6 +179,7 @@ export function Detail({ updates, showActivity, takeover, setTakeover, categorie
         <SoftwareSettings takeover={takeover} setTakeover={setTakeover} id={id} busy={busy} revision={revision} running={app.running}
           notify={notify} restart={() => act(app, "restart")}/>
       </Suspense>
+      <Profiles id={id} busy={busy} changed={changed} revision={revision} notify={notify}/>
       {!app.tray && app.program && <FoldSwitch id={id} busy={busy} running={app.running}/>}
       <section><h3>{t("location")}</h3>
         <div className="panel setting-row">
