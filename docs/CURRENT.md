@@ -8,5 +8,7 @@
 | MCP | `aineo mcp`（stdio），31 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 四批全部合入 |
 | 桌面界面 | 方案 B「列表+常驻详情」、深浅色、自绘标题栏、托盘中枢、API 连接、迁移、分类、Agent 动态、发现页 | 单实例 |
 | 待修 | 无（#001–#009 已修） | |
-| 远端仓库 | 未建 | 建好后 `git remote add origin …`，land 会自动推送 |
+| 远端仓库 | 未建（用户稍后建 `NeosRain/aineo`） | 建好后 `git remote add origin …`；打 `v*` 标签由 `.github/workflows/release.yml` 自动发 Release |
 | 软件目录 | NeosRain/aineo-catalog（HTTPS 推送；设备 ~/.ssh/config 有 BOM，SSH 推不了） | 首个条目 ripgrep，真机经目录安装成功 |
+| 一行安装 | `install.ps1` + `aineo setup` + `cargo xtask package` | 待首个 Release 后真机跑 `irm … \| iex` |
+| aineo 链接 | `aineo://install/<ID>`、`aineo://open/<ID>`，桌面启动时自动登记 | 待真机点链接验收 |

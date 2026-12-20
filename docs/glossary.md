@@ -42,3 +42,5 @@
 | 动态 | 对软件的每次写操作记录（谁、何时、做了什么、成没成） | `activity` | 日志（日志专指软件自己的输出） |
 | 动态来源 | 动态由谁发起：Agent（MCP 客户端）或我自己（界面、托盘、命令行） | `actor` / `source` | 来源（已指软件来源） |
 | 目录索引 | 目录仓库根目录的 index.json，列出所有条目和清单的 sha256 | `Index` | |
+| 一行安装 | 在 PowerShell 粘贴一行命令装好或升级 aineo | `install.ps1` | |
+| aineo 链接 | 网页上 `aineo://install/<ID>`、`aineo://open/<ID>` 形式的链接，点了唤起 aineo | `link` | 协议链接、深链 |
