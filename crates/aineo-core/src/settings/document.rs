@@ -3,7 +3,7 @@ use ini::Ini;
 use serde_json::Value;
 use toml_edit::{DocumentMut, Item, Value as Toml};
 
-pub(super) enum Document {
+pub(crate) enum Document {
     Json(Value),
     Toml(DocumentMut),
     Ini(Ini),

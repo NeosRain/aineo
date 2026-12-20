@@ -1,4 +1,5 @@
 const actions = new Map(Object.entries({
+  apply_profile: "套用方案", undo_profile: "撤回方案",
   set_toggle: "切换开关", set_setting: "修改设置", run_action: "执行操作",
   launch: "启动", stop: "停止", write_config: "改配置原文", restore_backup: "还原备份",
   migrate_app: "迁移", restore_migration: "还原迁移", install: "安装", update: "更新",

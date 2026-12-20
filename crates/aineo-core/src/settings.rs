@@ -70,7 +70,7 @@ pub(crate) fn expand(dir: &Path, source: &str) -> Result<String> {
     }
     Ok(s)
 }
-fn config_path(app: &App, c: &ConfigFile) -> Result<PathBuf> {
+pub(crate) fn config_path(app: &App, c: &ConfigFile) -> Result<PathBuf> {
     let raw = expand(&app.dir, &c.path)?;
     let p = Path::new(&raw);
     if (!p.is_absolute()
@@ -107,14 +107,14 @@ fn setting<'a>(app: &'a App, id: &str) -> Result<&'a Setting> {
         .find(|s| s.id == id)
         .ok_or_else(|| invalid(&app.dir, format!("没有设置项「{id}」")))
 }
-fn read(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io_error(path)(e)),
     }
 }
-fn parse(path: &Path, c: &ConfigFile, text: Option<&str>) -> Result<Document> {
+pub(crate) fn parse(path: &Path, c: &ConfigFile, text: Option<&str>) -> Result<Document> {
     Document::parse(&c.format, text).map_err(|e| invalid(path, e))
 }
 pub(crate) fn boolean(app: &App, id: &str) -> Result<Option<bool>> {
@@ -252,6 +252,10 @@ fn write(
     apply: Apply,
     render: impl FnOnce(&Path, Option<&str>) -> Result<String>,
 ) -> Result<SetOutcome> {
+    let _guard = lock(app)?;
+    write_locked(home, host, app, c, apply, render)
+}
+pub(crate) fn lock(app: &App) -> Result<fs::File> {
     let lock = app.dir.join("settings.lock");
     checked_child(&lock)?;
     let guard = fs::File::options()
@@ -262,6 +266,16 @@ fn write(
         .open(&lock)
         .map_err(io_error(&lock))?;
     guard.lock().map_err(io_error(&lock))?;
+    Ok(guard)
+}
+pub(crate) fn write_locked(
+    home: &Home,
+    host: &dyn Host,
+    app: &App,
+    c: &ConfigFile,
+    apply: Apply,
+    render: impl FnOnce(&Path, Option<&str>) -> Result<String>,
+) -> Result<SetOutcome> {
     let path = config_path(app, c)?;
     let old = read(&path)?;
     let text = render(&path, old.as_deref())?;

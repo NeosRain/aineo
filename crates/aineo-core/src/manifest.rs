@@ -189,6 +189,10 @@ pub struct Setting {
     pub key: String,
     #[serde(rename = "type")]
     pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<Choice>,
     pub apply: Option<Apply>,

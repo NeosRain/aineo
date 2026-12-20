@@ -1,5 +1,12 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  profiles:"配置方案", exportProfile:"导出方案", applyProfile:"套用方案", recommended:"推荐方案",
+  undoProfile:"撤回", profileName:"方案名称", profileHint:"选择文件，或将 .aineo-profile 文件拖入窗口",
+  noProfiles:"暂无推荐方案", noValues:"暂无可导出的设置值", profileSaved:"已请求保存方案文件",
+  profileApplied:"已套用方案", profileUndone:"已撤回方案", profileRestart:"需重启软件后生效",
+  pickTarget:"未安装原软件，请选择有相同设置项的软件", noTarget:"没有设置项重合的已装软件",
+  currentValue:"当前值", wantedValue:"方案值", compareStatus:"对比", profileItem:"设置项或开关",
+  profileConfirm:"仅写入高亮项，写入前自动备份。可撤回最近一次套用。",
   invalidLink:"无法识别的链接", missingCatalogApp:"软件目录里没有这个软件", notInstalled:"未安装",
   catalog:"软件目录", catalogUrl:"目录地址（HTTPS）", catalogSaved:"软件目录地址已保存",
   catalogHint:"请填写可信目录的 HTTPS 根地址，省略 index.json。",

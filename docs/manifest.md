@@ -154,3 +154,45 @@ autostart = { aineo = "demo" }
 `aineo` 的值必须等于当前软件 ID。请通过桌面或 `aineo toggle demo enabled --takeover` 接管，手改清单不会创建任务和备份。任务 `\aineo\demo` 调用根目录的 `aineo.exe autostart demo`，是否启动由 `apps/demo/autostart.json` 中的 `enabled` 决定。请保留该文件，里面还保存着还原所需的原任务 XML。迁移生成的 `schtask` 仍可指向同名任务，有接管记录时同样通过 `enabled` 控制。
 
 最高权限任务会让 aineo 和软件以管理员权限运行。不要将根目录或入口程序放在多人共用的可写目录。
+
+## 配置方案
+
+配置方案是独立的 UTF-8 TOML 文件，扩展名为 `.aineo-profile`。例如软件 `tool` 声明了数字设置项 `size`，还有一个只控制布尔设置项的开关 `show`，即可分享以下方案。
+
+```toml
+version = 1
+app = "tool"
+name = "紧凑显示"
+description = "缩小字号并显示面板"
+
+[settings]
+size = 12
+
+[toggles]
+show = true
+```
+
+两个表都使用清单 ID。只接受版本 1。设置值沿用清单类型，配置型开关只接受布尔值。旧清单无需修改。数字设置项可选填包含边界的 `min` 和 `max` 供方案预览与套用校验，省略的一端不设限。现有单项设置命令保持原行为。
+
+```toml
+[[setting]]
+id = "size"
+label = "字号"
+config = "ui"
+key = "font.size"
+type = "number"
+min = 8
+max = 36
+```
+
+```text
+aineo profile export tool --name 紧凑显示 --description 缩小字号 -o compact.aineo-profile
+aineo profile preview tool compact.aineo-profile
+aineo profile apply tool compact.aineo-profile
+aineo profile undo tool
+aineo profile list tool
+```
+
+省略 `-o` 时输出到标准输出。套用时先显示对比，只有确认后才写入。已确认时可加 `--yes`。详情页可勾选要导出的项、选择文件或打开推荐方案。把文件拖入窗口时，若未安装对应软件，可按共同设置项数量从多到少选择目标。
+
+每个改动的已有配置文件备份一次。套用失败时恢复本次改动。只有发生改动的成功套用才替换软件文件夹中的 `profile-undo.json`。撤回会还原备份，移除由本次套用新建的文件。若文件在套用后又被编辑，撤回会停止以保留后续编辑。撤回记录引用的备份受保护，可能暂时多保留一份。

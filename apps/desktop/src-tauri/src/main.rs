@@ -9,7 +9,7 @@ use aineo_core::{
     action, activity, catalog,
     home::{Home, resolve_home},
     install::InstallOptions,
-    migrate, prefs,
+    migrate, prefs, profile,
     registry::{self, RegisterOptions},
     settings, toggle,
 };
@@ -54,6 +54,109 @@ async fn blocking<T: Send + 'static>(
     })
     .await
     .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
+// 只接受系统拖入事件中的文件，不提供按任意路径读取文件的前端命令。
+fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    tray::window_event(window, event);
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+        && let Some(path) = paths.iter().find(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("aineo-profile"))
+        })
+    {
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| format!("无法读取方案「{}」：{e}", path.display()));
+        if let Err(e) = window.emit("profile-drop", result) {
+            eprintln!("发送拖入的配置方案失败：{e}")
+        }
+    }
+}
+
+#[tauri::command]
+async fn profile_export(
+    home: State<'_, Home>,
+    id: String,
+    name: String,
+    description: String,
+    pick: Option<Vec<String>>,
+) -> Result<String, String> {
+    blocking(home, move |h| {
+        profile::export(h, &id, &name, &description, pick).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_last(home: State<'_, Home>, id: String) -> Result<Option<String>, String> {
+    blocking(home, move |h| {
+        profile::last(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_list(
+    home: State<'_, Home>,
+    id: String,
+) -> Result<Vec<catalog::ProfileRef>, String> {
+    blocking(home, move |h| {
+        catalog::profiles(h, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_download(
+    home: State<'_, Home>,
+    id: String,
+    file: String,
+) -> Result<String, String> {
+    blocking(home, move |h| {
+        catalog::profile(h, &id, &file)
+            .and_then(|p| p.to_text())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_preview(
+    home: State<'_, Home>,
+    id: Option<String>,
+    text: String,
+) -> Result<serde_json::Value, String> {
+    blocking(home, move |h| {
+        let p = profile::parse(&text).map_err(|e| e.to_string())?;
+        let id = id.as_deref().unwrap_or(&p.app);
+        match profile::preview(h, id, &p) {
+            Ok(rows) => Ok(serde_json::json!({
+                "id": id, "app": p.app, "name": p.name,
+                "description": p.description, "rows": rows
+            })),
+            Err(registry::Error::Missing(_)) => Ok(serde_json::json!({
+                "app": p.app, "name": p.name, "candidates": profile::candidates(h, &p)
+            })),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_apply(
+    home: State<'_, Home>,
+    id: String,
+    text: String,
+) -> Result<profile::Applied, String> {
+    blocking(home, move |h| {
+        profile::parse(&text)
+            .and_then(|p| profile::apply(h, &id, &p))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn profile_undo(home: State<'_, Home>, id: String) -> Result<(), String> {
+    blocking(home, move |h| {
+        profile::undo(h, &id).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -488,9 +591,16 @@ fn main() {
             }
             tray::setup(app)
         })
-        .on_window_event(tray::window_event)
+        .on_window_event(window_event)
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            profile_export,
+            profile_last,
+            profile_list,
+            profile_download,
+            profile_preview,
+            profile_apply,
+            profile_undo,
             take_pending_link,
             home_dir,
             activity_page,
