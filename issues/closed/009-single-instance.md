@@ -5,3 +5,5 @@
 - 模块：apps/desktop/src-tauri/src/main.rs
 - 根因：没有单实例保护；关窗改成隐藏到托盘后问题被放大
 - 关联：无
+
+修复：3d36eee · 测试：aineo_desktop::tests::再次启动是否唤起窗口 · 版本：main
