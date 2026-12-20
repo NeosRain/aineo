@@ -262,7 +262,9 @@ fn clicked(app: &AppHandle, event: tauri::menu::MenuEvent) {
             if let Some((id, cmd)) = command {
                 let app = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    if let Err(e) = execute(&app, &id, cmd) {
+                    if let Err(e) = aineo_core::activity::with_actor("托盘".into(), || {
+                        execute(&app, &id, cmd)
+                    }) {
                         report(&app, e);
                     }
                     refresh(&app);

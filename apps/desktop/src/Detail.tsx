@@ -10,6 +10,7 @@ import {
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 import { Migration } from "./Migration";
+import { Timeline } from "./Activity";
 import { AppApi } from "./AppApi";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
@@ -88,7 +89,8 @@ function FoldSwitch({ id, busy, running }: { id: string; busy: boolean; running:
   </section>;
 }
 
-export function Detail({ takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+export function Detail({ showActivity, takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+  showActivity: () => void;
   takeover?: Takeover; setTakeover: (value?: Takeover) => void;
   categories: string[]; changed: () => void;
   id: string; busy: boolean; act: Action;
@@ -210,7 +212,12 @@ export function Detail({ takeover, setTakeover, categories, changed, id, busy, a
         </dl>
       </section>
       <section><h3>{t("logs")}</h3><Logs text={app.logs.join("\n")}/></section>
-      <section><h3>{t("agent")}</h3>{t("soon")}</section>
+      <section>
+        <div className="activity-heading"><h3>{t("agent")}</h3>
+          <button onClick={showActivity}>{t("allActivity")}</button>
+        </div>
+        <Timeline app={id} apps={[app]} key={revision}/>
+      </section>
       {remove && <dialog ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => confirm(undefined)}>
         <h2>{t("confirm")}{t(remove)}「{app.name}」？</h2>
         <p>{t(local ? "original" : remove === "purge" ? "remove" : "keep")}</p>

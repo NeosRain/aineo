@@ -1,6 +1,6 @@
 //! 桌面端与核心库之间的视图和操作，独立于窗口状态。
 use aineo_core::{
-    action, backup,
+    action, activity, backup,
     home::Home,
     install, launch,
     manifest::{Manifest, Source},
@@ -115,13 +115,18 @@ pub fn detail(home: &Home, id: &str) -> Result<AppDetail, String> {
 }
 
 pub fn launch(home: &Home, id: &str) -> Result<(), String> {
-    launch::launch(home, id, launch::Mode::Detached)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    activity::record_result(
+        home,
+        id,
+        "launch",
+        launch::launch(home, id, launch::Mode::Detached),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 pub fn stop(home: &Home, id: &str) -> Result<(), String> {
-    launch::stop(home, id).map_err(|e| e.to_string())
+    activity::record_result(home, id, "stop", launch::stop(home, id)).map_err(|e| e.to_string())
 }
 
 pub fn register(
@@ -129,26 +134,37 @@ pub fn register(
     path: &std::path::Path,
     options: registry::RegisterOptions,
 ) -> Result<(), String> {
-    registry::register(home, path, options)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    activity::record_app(
+        home,
+        options.id.clone(),
+        "register",
+        registry::register(home, path, options),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 pub fn install(home: &Home, repo: &str, options: install::InstallOptions) -> Result<(), String> {
-    install::install(home, repo, options)
-        .map(|_| ())
-        .map_err(|e| format!("安装「{repo}」失败：{e}"))
+    activity::record_app(
+        home,
+        options.id.clone(),
+        "install",
+        install::install(home, repo, options),
+    )
+    .map(|_| ())
+    .map_err(|e| format!("安装「{repo}」失败：{e}"))
 }
 
 /// 返回是否实际更新，以便界面区分“已是最新版本”。
 pub fn update(home: &Home, id: &str) -> Result<bool, String> {
-    install::update(home, id)
+    activity::record_result(home, id, "update", install::update(home, id))
         .map(|outcome| matches!(outcome, install::UpdateOutcome::Updated { .. }))
         .map_err(|e| e.to_string())
 }
 
 pub fn uninstall(home: &Home, id: &str, purge: bool) -> Result<(), String> {
-    registry::uninstall(home, id, purge).map_err(|e| e.to_string())
+    activity::record_result(home, id, "uninstall", registry::uninstall(home, id, purge))
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]

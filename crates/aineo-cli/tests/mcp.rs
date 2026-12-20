@@ -288,6 +288,18 @@ fn 操作失败返回工具错误且服务不中断() {
     assert_eq!(records[0]["ok"], false);
     assert_eq!(records[0]["app"], "absent");
     assert_eq!(records[0]["detail"], "没有这个软件：absent");
+    assert_eq!(records[0]["error"], "没有这个软件：absent");
+    assert_eq!(
+        client.ok("recent_activity", json!({"source":"me"})),
+        json!([])
+    );
+    assert_eq!(
+        client.ok(
+            "recent_activity",
+            json!({"app":"absent","source":"agent","failed_only":true})
+        ),
+        records
+    );
     assert_eq!(client.ok("list_apps", json!({}))["apps"], json!([]));
 }
 
