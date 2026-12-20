@@ -1,10 +1,10 @@
 import type { Takeover } from "./model/settings";
 import { runState } from "./runState";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ThemePreference } from "./model/theme";
 import { getVersion } from "@tauri-apps/api/app";
-import { SpinButton, Switch } from "@fluentui/react-components";
+import { Badge, SpinButton, Switch } from "@fluentui/react-components";
 import { parseValue, validBackupKeep } from "./model/settings";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -21,6 +21,7 @@ import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
 import { Detail, Icon, type Action } from "./Detail";
 import { filterApps, groupByCategory, groupByTags, iconButtonProps, listStatus, pickSelected, type AppView } from "./model/apps";
+import { resultMessage, updateTarget, type UpdateReport, type UpdateResult } from "./model/updates";
 import { t } from "./i18n";
 import "./style.css";
 
@@ -30,7 +31,7 @@ type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
 
 export type Prefs = { catalog_url: string; categories: string[]; backup_keep: number; theme: ThemePreference;
-  close_to_tray: boolean; start_with_windows: boolean };
+  auto_update_check: boolean; close_to_tray: boolean; start_with_windows: boolean };
 type Preferences = { prefs?: Prefs; setPrefs: (prefs: Prefs) => void };
 type Notice = { notify: (message: string) => void };
 
@@ -53,7 +54,15 @@ function Titlebar({ notify }: Notice) {
   </header>;
 }
 
-function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
+function Settings({ notify, prefs, setPrefs, report, checking, check }: Notice & Preferences & {
+  report?: UpdateReport; checking: boolean; check: () => void;
+}) {
+  const [updating, setUpdating] = useState(false);
+  async function updateAineo() {
+    setUpdating(true);
+    try { await invoke("start_self_update"); }
+    catch (e) { setUpdating(false); notify(t("selfUpdateFailed") + String(e)); }
+  }
   const [info, setInfo] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [prefError, setPrefError] = useState("");
@@ -90,8 +99,9 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
   }
 
   async function savePreference(args: { theme: ThemePreference } | { backupKeep: number }
-    | { catalogUrl: string } | { closeToTray: boolean; startWithWindows: boolean }) {
-    const command = "catalogUrl" in args ? "set_catalog_url"
+    | { autoUpdateCheck: boolean } | { catalogUrl: string } | { closeToTray: boolean; startWithWindows: boolean }) {
+    const command = "autoUpdateCheck" in args ? "set_auto_update_check"
+      : "catalogUrl" in args ? "set_catalog_url"
       : "theme" in args ? "set_theme" : "backupKeep" in args ? "set_prefs" : "set_tray_prefs";
     setPrefError("");
     setSaving(true);
@@ -170,10 +180,24 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
         <button className="primary" disabled={saving}>{t("addCategory")}</button>
       </form>
     </section>}
+    <section><h3>{t("about")}</h3>
+      {prefs && <div className="setting-row">
+        <div className="setting-label">{t("autoUpdateCheck")}</div>
+        <Switch aria-label={t("autoUpdateCheck")} checked={prefs.auto_update_check} disabled={saving}
+          onChange={(_, data) => savePreference({ autoUpdateCheck: data.checked })}/>
+      </div>}
+      <div className="setting-row">
+        <div className="setting-label">aineo {info[1]}{report?.aineo && <> → {report.aineo.latest}
+          <div className="setting-help">{t("selfUpdateHint")}</div></>}
+        </div>
+        <button disabled={checking || updating} onClick={check}>{t(checking ? "checkingUpdates" : "checkUpdates")}</button>
+        {report?.aineo && <button className="primary" disabled={checking || updating}
+          onClick={updateAineo}>{t(updating ? "updating" : "selfUpdate")}</button>}
+      </div>
+    </section>
     {error ? <p role="alert">{error}</p> : <dl>
       <dt>{t("root")}</dt><dd>{info[0]} <button disabled={!info[0]}
         onClick={() => invoke("open_home").catch(e => notify(String(e)))}>{t("openRoot")}</button></dd>
-      <dt>{t("version")}</dt><dd>{info[1]}</dd>
     </dl>}
     <ApiConnections/>
     <Teardown notify={notify}/>
@@ -197,6 +221,33 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [takeover, setTakeover] = useState<Takeover>();
   const [toast, notify] = useState("");
   const [installLink, setInstallLink] = useState<Link>();
+  const [report, setReport] = useState<UpdateReport>();
+  const [checking, setChecking] = useState(false);
+  const started = useRef(false);
+
+  async function checkUpdates(refresh: boolean) {
+    setChecking(true);
+    try {
+      const result = await invoke<UpdateReport>("check_updates", { refresh });
+      setReport(result);
+      if (refresh) {
+        const count = result.apps.length + Number(!!result.aineo);
+        notify(result.error ?? (count ? t("updateCount").replace("{count}", String(count)) : t("latest")));
+      }
+    } catch (e) {
+      if (refresh) notify(String(e));
+      else console.error(e);
+    } finally { setChecking(false); }
+  }
+
+  useEffect(() => {
+    if (!isTauri() || started.current) return;
+    started.current = true;
+    invoke<UpdateResult | null>("take_update_result").then(result => {
+      if (result) notify(resultMessage(result));
+    }).catch(e => notify(String(e)));
+    void checkUpdates(false);
+  }, []);
 
   useEffect(() => {
     if (page !== "discover") setInstallLink(undefined);
@@ -300,6 +351,9 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
       const result = action === "launch" || action === "stop" || action === "restart"
         ? await runState(action === "restart" ? "launch" : action, app.id)
         : await invoke(remove ? "uninstall" : action, { id: app.id, purge: action === "purge" });
+      if (remove || action === "update") {
+        setReport(old => old && { ...old, apps: old.apps.filter(item => item.id !== app.id) });
+      }
       if (remove) setView(old => old && { ...old, apps: old.apps.filter(item => item.id !== app.id) });
       notify(app.name + " · " + (result === false ? t("latest") : t(action) + t("done")));
     } catch (e) {
@@ -330,7 +384,8 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     <main className={page === "library" ? "library" : undefined}>
       {page === "settings" ? <>
         {loadError && <p role="alert">{loadError}</p>}
-        <Settings notify={notify} prefs={prefs} setPrefs={setPrefs}/>
+        <Settings notify={notify} prefs={prefs} setPrefs={setPrefs} report={report}
+          checking={checking} check={() => checkUpdates(true)}/>
       </> : page === "agent" ?
         <>
         {error && <p role="alert">{error}</p>}
@@ -364,12 +419,14 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
                   <strong>{app.name}</strong>
                   <small className={app.running ? "running" : undefined}>{listStatus(app)}</small>
                 </span>
+                {app.source === "github-release" && updateTarget(report?.apps ?? [], app.id, app.version) &&
+                  <Badge size="small" appearance="tint" color="brand">{t("updateAvailable")}</Badge>}
               </button>)}
             </section>)}
           </div>
           <button onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
         </div>
-        {selected ? <Detail showActivity={() => { setActivityApp(selected); setPage("agent"); }}
+        {selected ? <Detail updates={report?.apps ?? []} showActivity={() => { setActivityApp(selected); setPage("agent"); }}
           takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
           key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
           revision={revision} busy={!!busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>

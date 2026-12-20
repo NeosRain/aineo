@@ -768,6 +768,78 @@ fn 生成和列出软件目录() {
 }
 
 #[test]
+fn 列出可更新软件() {
+    // 场景：当天已检查过，outdated --json 给出软件版本变化。
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("cache")).unwrap();
+    fs::create_dir_all(root.join("apps/demo")).unwrap();
+    fs::write(
+        root.join("apps/demo/aineo.toml"),
+        r#"id='demo'
+name='Demo'
+version='v1'
+[run]
+program='demo.exe'
+cwd='app'
+[source]
+kind='github-release'
+repo='org/demo'
+tag='v1'
+asset='demo.exe'
+verified=false
+sha256=''"#,
+    )
+    .unwrap();
+    let now = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", "Get-Date -Format o"])
+        .output()
+        .unwrap();
+    let date = String::from_utf8(now.stdout).unwrap();
+    let cached = json!({
+        "checked_at": date.trim(),
+        "apps": [{"id":"demo","from":"v1","to":"v2"}],
+        "aineo": null,
+        "error": null,
+    });
+    fs::write(root.join("cache/updates.json"), cached.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_aineo"))
+        .env("AINEO_HOME", root)
+        .env("AINEO_GITHUB_API", "http://127.0.0.1:1")
+        .env_remove("GITHUB_TOKEN")
+        .args(["outdated", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["apps"], json!([{"id":"demo","from":"v1","to":"v2"}]));
+    assert_eq!(report["error"], Value::Null);
+}
+
+#[test]
+fn 命令行开关自动检查更新() {
+    // 场景：在命令行关闭再开启每日检查，设置文件记录布尔值。
+    let tmp = tempfile::tempdir().unwrap();
+    for (state, expected) in [
+        ("off", "auto_update_check = false"),
+        ("on", "auto_update_check = true"),
+    ] {
+        let out = aineo(tmp.path(), &["prefs", "--auto-update-check", state]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("settings.toml"))
+                .unwrap()
+                .trim(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn 命令行套用与撤回方案() {
     // 场景：命令行确认套用后改值，再撤回还原原文
     let tmp = tempfile::tempdir().unwrap();

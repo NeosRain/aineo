@@ -57,6 +57,10 @@ pub struct OptionItem {
     pub checked: bool,
 }
 
+pub fn update_label(count: usize) -> Option<String> {
+    (count > 0).then(|| format!("有 {count} 个更新"))
+}
+
 pub fn menu(home: &Home) -> Vec<TrayApp> {
     menu_with_host(home, &toggle::SystemHost)
 }

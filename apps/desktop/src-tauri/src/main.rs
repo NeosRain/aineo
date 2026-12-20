@@ -11,7 +11,7 @@ use aineo_core::{
     install::InstallOptions,
     migrate, prefs, profile,
     registry::{self, RegisterOptions},
-    settings, toggle,
+    self_update, settings, toggle, updates,
 };
 use api::SourceLocation;
 use std::sync::Mutex;
@@ -310,8 +310,60 @@ async fn install(
 }
 
 #[tauri::command]
-async fn update(home: State<'_, Home>, id: String) -> Result<bool, String> {
-    blocking(home, move |home| api::update(home, &id)).await
+async fn check_updates(
+    app: tauri::AppHandle,
+    home: State<'_, Home>,
+    refresh: bool,
+) -> Result<updates::Report, String> {
+    let report = blocking(home, move |home| {
+        if !refresh
+            && !prefs::load(home)
+                .map_err(|e| e.to_string())?
+                .auto_update_check
+        {
+            return updates::cached(home).map_err(|e| e.to_string());
+        }
+        updates::check(home, refresh).map_err(|e| e.to_string())
+    })
+    .await?;
+    tray::refresh(&app);
+    Ok(report)
+}
+
+#[tauri::command]
+async fn set_auto_update_check(
+    home: State<'_, Home>,
+    auto_update_check: bool,
+) -> Result<prefs::Prefs, String> {
+    blocking(home, move |home| {
+        prefs::set_auto_update_check(home, auto_update_check).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn take_update_result(home: State<'_, Home>) -> Result<Option<self_update::Outcome>, String> {
+    blocking(home, |home| {
+        self_update::take_result(home).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn start_self_update(app: tauri::AppHandle, home: State<'_, Home>) -> Result<(), String> {
+    blocking(home, |home| {
+        self_update::start(home, true).map_err(|e| e.to_string())
+    })
+    .await?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+async fn update(app: tauri::AppHandle, home: State<'_, Home>, id: String) -> Result<bool, String> {
+    let updated = blocking(home, move |home| api::update(home, &id)).await?;
+    tray::refresh(&app);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -602,6 +654,10 @@ fn main() {
             profile_apply,
             profile_undo,
             take_pending_link,
+            check_updates,
+            set_auto_update_check,
+            take_update_result,
+            start_self_update,
             home_dir,
             activity_page,
             catalog_list,

@@ -117,12 +117,13 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有三十六个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有三十七个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 36);
+    assert_eq!(tools.len(), 37);
     for name in [
+        "check_updates",
         "list_profiles",
         "preview_profile",
         "apply_profile",
@@ -168,6 +169,7 @@ fn 列出全部工具() {
             matches!(
                 name,
                 "list_apps"
+                    | "check_updates"
                     | "list_profiles"
                     | "preview_profile"
                     | "search_catalog"

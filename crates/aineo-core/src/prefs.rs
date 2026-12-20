@@ -15,6 +15,7 @@ pub const DEFAULT_CATALOG_URL: &str =
 
 #[derive(Debug, serde::Serialize)]
 pub struct Prefs {
+    pub auto_update_check: bool,
     pub catalog_url: String,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
@@ -89,6 +90,7 @@ fn validate(path: &Path, names: &[String]) -> Result<()> {
 pub fn load(home: &Home) -> Result<Prefs> {
     if !home.root.try_exists().map_err(io_error(&home.root))? {
         return Ok(Prefs {
+            auto_update_check: true,
             catalog_url: DEFAULT_CATALOG_URL.into(),
             close_to_tray: true,
             start_with_windows: false,
@@ -129,6 +131,7 @@ pub fn load(home: &Home) -> Result<Prefs> {
         Some(value) => validate_catalog_url(&path, value.as_str().unwrap_or_default())?,
     };
     Ok(Prefs {
+        auto_update_check: flag("auto_update_check", true)?,
         catalog_url: url.into(),
         close_to_tray: flag("close_to_tray", true)?,
         start_with_windows: flag("start_with_windows", false)?,
@@ -162,18 +165,21 @@ fn validate_catalog_url<'a>(path: &Path, url: &'a str) -> Result<&'a str> {
 
 pub fn set_catalog_url(home: &Home, url: &str) -> Result<Prefs> {
     validate_catalog_url(&home.root.join("settings.toml"), url)?;
-    set_text(home, "catalog_url", url)
+    set_value(home, "catalog_url", url.into())
 }
 
 pub fn set_theme(home: &Home, theme: &str) -> Result<Prefs> {
     validate_theme(&home.root.join("settings.toml"), Some(theme))?;
-    set_text(home, "theme", theme)
+    set_value(home, "theme", theme.into())
 }
 
-fn set_text(home: &Home, key: &str, text: &str) -> Result<Prefs> {
+pub fn set_auto_update_check(home: &Home, enabled: bool) -> Result<Prefs> {
+    set_value(home, "auto_update_check", enabled.into())
+}
+
+fn set_value(home: &Home, key: &str, mut value: toml_edit::Value) -> Result<Prefs> {
     fs::create_dir_all(&home.root).map_err(io_error(&home.root))?;
     let (path, mut doc) = document(home)?;
-    let mut value = toml_edit::Value::from(text);
     if let Some(old) = doc.get(key).and_then(|item| item.as_value()) {
         *value.decor_mut() = old.decor().clone();
     }
@@ -290,6 +296,21 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 自动检查更新偏好() {
+        // 场景：旧偏好默认开启自动检查，关闭和重新开启均持久化，保留注释。
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let file = tmp.path().join("settings.toml");
+        fs::write(&file, "theme='dark' # 外观\n").unwrap();
+        assert!(load(&home).unwrap().auto_update_check);
+        set_auto_update_check(&home, false).unwrap();
+        assert!(!load(&home).unwrap().auto_update_check);
+        set_auto_update_check(&home, true).unwrap();
+        assert!(load(&home).unwrap().auto_update_check);
+        assert!(fs::read_to_string(file).unwrap().contains("# 外观"));
+    }
 
     #[test]
     fn 目录地址必须https() {
