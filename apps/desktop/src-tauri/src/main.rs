@@ -214,6 +214,14 @@ async fn get_prefs(home: State<'_, Home>) -> Result<prefs::Prefs, String> {
 }
 
 #[tauri::command]
+async fn set_theme(home: State<'_, Home>, theme: String) -> Result<prefs::Prefs, String> {
+    blocking(home, move |home| {
+        prefs::set_theme(home, &theme).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn set_prefs(home: State<'_, Home>, backup_keep: usize) -> Result<prefs::Prefs, String> {
     blocking(home, move |home| api::set_prefs(home, backup_keep)).await
 }
@@ -358,6 +366,7 @@ fn main() {
             run_action,
             get_prefs,
             set_prefs,
+            set_theme,
             set_category,
             set_tags,
             edit_categories,

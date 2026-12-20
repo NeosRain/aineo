@@ -1,4 +1,22 @@
 #[test]
+fn 设置主题偏好() {
+    // 场景：通过 CLI 设置深色后，再次查看偏好仍显示深色（issue #006）
+    let tmp = tempfile::tempdir().unwrap();
+    let result = aineo(tmp.path(), &["prefs", "--theme", "dark"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let prefs = aineo(tmp.path(), &["prefs"]);
+    assert!(prefs.status.success());
+    assert_eq!(
+        String::from_utf8(prefs.stdout).unwrap().trim(),
+        "backup_keep = 10\ntheme = dark"
+    );
+}
+
+#[test]
 fn 迁移预演不改动() {
     // 场景：清单禁止迁移，预演仍输出位置和原因，不创建副本或记录
     let tmp = tempfile::tempdir().unwrap();
@@ -347,7 +365,7 @@ fn 命令行写原文并按备份名还原() {
         String::from_utf8(aineo(root, &["prefs"]).stdout)
             .unwrap()
             .trim(),
-        "backup_keep = 3"
+        "backup_keep = 3\ntheme = system"
     );
     let src = root.join("input.json");
     for text in ["{}", "[]"] {

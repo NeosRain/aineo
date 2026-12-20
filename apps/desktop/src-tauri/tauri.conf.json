@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "decorations": false,
         "title": "aineo",
         "width": 1140,
         "height": 720,
