@@ -370,6 +370,10 @@ fn open_location(home: State<'_, Home>, id: String, source: bool) -> Result<(), 
     }
 }
 
+fn should_show(args: &[String]) -> bool {
+    !args.iter().any(|arg| arg == "--tray")
+}
+
 fn main() {
     let exe = env::current_exe().expect("无法获取 aineo 程序路径");
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
@@ -385,6 +389,14 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        // 单实例插件必须最先注册，避免第二个实例初始化其他插件。
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if should_show(&args)
+                && let Err(e) = tray::show(app)
+            {
+                eprintln!("再次启动 aineo 时唤起主窗口失败：{e}");
+            }
+        }))
         .manage(home)
         .setup(tray::setup)
         .on_window_event(tray::window_event)
@@ -438,4 +450,18 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 aineo 界面失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show;
+
+    #[test]
+    fn 再次启动是否唤起窗口() {
+        // 场景：再次启动时，无参数或只带文件路径应唤起窗口，含 --tray 时不唤起（issue #009）
+        assert!(should_show(&[]));
+        assert!(should_show(&["目录/--tray.txt".into()]));
+        assert!(!should_show(&["--tray".into()]));
+        assert!(!should_show(&["文件.txt".into(), "--tray".into()]));
+    }
 }
