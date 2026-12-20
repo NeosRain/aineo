@@ -9,6 +9,7 @@ import {
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
 import { Migration } from "./Migration";
+import { AppApi } from "./AppApi";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
 
@@ -149,6 +150,7 @@ export function Detail({ categories, changed, id, busy, act, running, revision, 
               {categories.map(name => <option key={name}>{name}</option>)}
             </select>
           </dd>
+          <AppApi id={id} busy={busy} revision={revision}/>
           <dt>{t("tags")}</dt><dd className="metadata">
             {app.tags.map((name, i) => <button key={i} disabled={busy || saving}
               aria-label={t("deleteTag") + name}

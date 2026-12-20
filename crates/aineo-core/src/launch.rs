@@ -147,8 +147,10 @@ pub fn launch(home: &Home, id: &str, mode: Mode) -> Result<Launched> {
             format!("软件「{id}」已经在运行（pid {pid}）"),
         ));
     }
-    let run = app.manifest.run;
-    let mut command = command(id, &app.dir, &run)?;
+    let mut command = command(id, &app.dir, &app.manifest.run)?;
+    let vars = crate::api::launch_env(home, crate::api::secrets(home).as_ref(), &app.manifest)?;
+    let injected = !vars.is_empty();
+    command.envs(vars);
     let program = Path::new(command.get_program()).to_owned();
     let launch_error = |e| invalid(&program, format!("软件「{id}」启动失败：{e}"));
     if let Mode::Wait = mode {
@@ -158,11 +160,18 @@ pub fn launch(home: &Home, id: &str, mode: Mode) -> Result<Launched> {
         });
     }
 
-    let log = rotate(&logs)?;
-    command
-        .stdin(Stdio::null())
-        .stderr(log.try_clone().map_err(io_error(&logs))?)
-        .stdout(log);
+    let mut log = rotate(&logs)?;
+    command.stdin(Stdio::null());
+    if injected {
+        // 后台进程可长于启动方的生命周期，不能依赖启动方持续过滤其输出。
+        writeln!(log, "已注入 API 凭据，为防止泄漏，本次不记录软件输出。")
+            .map_err(io_error(&logs.join("latest.log")))?;
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+    } else {
+        command
+            .stderr(log.try_clone().map_err(io_error(&logs))?)
+            .stdout(log);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -179,7 +188,7 @@ pub fn launch(home: &Home, id: &str, mode: Mode) -> Result<Launched> {
     let record = Record {
         pid,
         started_at,
-        program: run.program,
+        program: app.manifest.run.program,
     };
     if let Err(error) = write_record(&path, &record) {
         if let Err(cleanup) = child.kill().and_then(|_| child.wait()) {

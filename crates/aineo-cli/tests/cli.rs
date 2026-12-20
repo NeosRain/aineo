@@ -412,3 +412,102 @@ fn 命令行改分类和标签() {
     assert!(aineo(h, &["category", "web", "--clear"]).status.success());
     assert!(json_output(h, &["info", "web", "--json"])["category"].is_null());
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn api命令key只经标准输入() {
+    // 场景：标准输入存入模拟值，只允许 get 输出，列表和错误不回显
+    use std::{io::Write, process::Stdio};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("apps/x")).unwrap();
+    fs::write(
+        root.join("apps/x/aineo.toml"),
+        "id='x'\nname='X'\n[run]\nprogram='x.exe'\ncwd='.'\n[source]\nkind='copy'\n[api]",
+    )
+    .unwrap();
+    let command = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_aineo"));
+        cmd.env("AINEO_HOME", root)
+            .env("AINEO_SECRETS_FILE", root.join("fake.json"))
+            .arg("api")
+            .args(args);
+        cmd
+    };
+    let run = |args: &[&str]| {
+        let out = command(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&[
+        "add",
+        "relay",
+        "--name",
+        "中转",
+        "--kind",
+        "openai",
+        "--base-url",
+        "https://example.com/v1",
+    ]);
+    run(&["default", "relay"]);
+    let bad = command(&["key", "relay", "fake-value"]).output().unwrap();
+    assert!(!bad.status.success());
+    assert!(!String::from_utf8_lossy(&bad.stderr).contains("fake-value"));
+    let mut child = command(&["key", "relay"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"fake-value\r\nignored\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("fake-value"));
+    run(&["edit", "relay", "--model", "chat"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run(&["get", "x", "--json"])).unwrap(),
+        json!({"base_url":"https://example.com/v1","key":"fake-value","model":"chat"})
+    );
+    let list = run(&["list"]);
+    assert!(list.contains("relay") && !list.contains("fake-value"));
+    run(&["use", "x", "none"]);
+    assert!(!run(&["get", "x", "--json"]).contains("fake-value"));
+    run(&["rm", "relay"]);
+    assert!(!run(&["list"]).contains("relay"));
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[test]
+fn 启动只向声明连接的软件注入() {
+    // 场景：前台启动同一软件，仅有声明且已存 key 时子进程能看到改名后的变量
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(root.join("connections.toml"),"default='a'\n[[connection]]\nid='a'\nname='测试'\nkind='openai'\nbase_url='https://example.com'").unwrap();
+    let fake = root.join("fake.json");
+    let run = |api: &str| {
+        fs::write(dir.join("aineo.toml"),format!("id='x'\nname='X'\n[run]\nprogram='cmd.exe'\nargs=['/d','/c','if defined AINEO_TEST_INJECTED exit 42']\ncwd='.'\n[source]\nkind='copy'\n{api}")).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_aineo"))
+            .env("AINEO_HOME", root)
+            .env("AINEO_SECRETS_FILE", &fake)
+            .env_remove("AINEO_TEST_INJECTED")
+            .args(["run", "x", "--wait"])
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    let api = "[api]\nkey_env='AINEO_TEST_INJECTED'";
+    assert_eq!(run(api), Some(0));
+    fs::write(&fake, r#"{"a":"fake-value"}"#).unwrap();
+    assert_eq!(run(""), Some(0));
+    assert_eq!(run(api), Some(42));
+}

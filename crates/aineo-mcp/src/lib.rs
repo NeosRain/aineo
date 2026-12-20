@@ -2,7 +2,7 @@
 
 use aineo_core::install::{self, InstallOptions, UpdateOutcome};
 use aineo_core::{
-    action, activity, backup, guide,
+    action, activity, api, backup, guide,
     home::Home,
     launch::{self, Launched, Mode, RunState},
     logs, migrate, registry, scaffold, settings, toggle,
@@ -225,8 +225,60 @@ struct SetTags {
     tags: Vec<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct AppConnection {
+    /// 软件 ID
+    app: String,
+    /// 连接 ID，default 跟随默认，none 不使用
+    choice: String,
+}
+
 #[tool_router]
 impl Server {
+    #[tool(
+        description = "列出 API 连接和默认标记，只显示是否已存 key",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_connections(&self) -> Result<String, String> {
+        self.read(|h| Ok(json!(api::list(h, api::secrets(h).as_ref())?)))
+            .await
+    }
+
+    #[tool(description = "给软件指定 API 连接、跟随默认或不使用")]
+    async fn set_app_connection(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<AppConnection>,
+    ) -> Result<String, String> {
+        self.write(peer, "set_app_connection", Some(a.app.clone()), move |h| {
+            api::set_app(h, &a.app, a.choice.as_str().into())?;
+            Ok(json!({"id":a.app,"choice":a.choice}))
+        })
+        .await
+    }
+
+    #[tool(description = "按连接 ID 设置全局默认 API 连接")]
+    async fn set_default_connection(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<AppId>,
+    ) -> Result<String, String> {
+        self.write(peer, "set_default_connection", None, move |h| {
+            api::set_default(h, &a.id)?;
+            Ok(json!({"default":a.id}))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "按连接 ID 请求模型列表，只返回连接检测状态",
+        annotations(read_only_hint = true)
+    )]
+    async fn test_connection(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
+        self.read(move |h| Ok(json!(api::test(h, api::secrets(h).as_ref(), &a.id)?)))
+            .await
+    }
+
     #[tool(
         description = "预演原地登记软件的迁移，列出位置、系统改动及限制",
         annotations(read_only_hint = true)

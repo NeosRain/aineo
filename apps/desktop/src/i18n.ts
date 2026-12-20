@@ -43,6 +43,12 @@ const zhCN = {
   actions:"操作", exitCode:"退出码", output:"查看输出", stdout:"标准输出", stderr:"错误输出",
   timedOut:"操作超时", backupKeep:"配置备份份数", backupRange:"请输入 1 到 100 的整数。",
   backupHint:"每个配置文件可保留 1–100 份备份，默认 10 份。", openRoot:"打开根目录",
+  addApi:"添加连接", editApi:"编辑", deleteApi:"删除", apiDefault:"默认", makeDefault:"设为默认",
+  apiId:"连接 ID", apiName:"名称", apiKind:"类型", apiUrl:"地址", apiModel:"模型（可选）",
+  apiKey:"API key", apiKeep:"留空不改", apiHas:"已存 key", apiMissing:"未设 key",
+  apiTest:"检测", apiTesting:"检测中…", noApi:"不使用", incompatible:"类型不匹配",
+  apiFollow:"跟随默认（当前：{name}）", apiRemove:"将删除连接和已存的 key，指定此连接的软件将跟随默认。",
+  apiSaved:"连接信息已保存，请重新编辑以设置 key。", apiHint:"仅对声明使用 API 的软件生效。更改会在下次启动时生效。",
   connection:"API 连接", tray:"托盘收纳", autostart:"开机自启",
   "app.placeholder": "aineo · 界面开发中",
 } as const;

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod connections;
 
 use aineo_core::{
     action,
@@ -350,6 +351,15 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             home_dir,
+            connections::list_connections,
+            connections::add_connection,
+            connections::update_connection,
+            connections::remove_connection,
+            connections::set_connection_key,
+            connections::set_default_connection,
+            connections::test_connection,
+            connections::app_connection,
+            connections::set_app_connection,
             plan_migration,
             migrate_app,
             restore_migration,

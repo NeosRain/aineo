@@ -1,5 +1,6 @@
 //! aineo 命令行入口。
 
+mod api;
 use aineo_core::{
     action, backup, guide,
     home::{Home, resolve_home},
@@ -23,6 +24,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 管理 API 连接
+    #[command(subcommand)]
+    Api(api::Api),
     /// 迁移免安装软件，确认后另行删除旧文件夹
     Migrate {
         id: String,
@@ -183,7 +187,12 @@ fn main() -> ExitCode {
     let command = match Cli::try_parse() {
         Ok(cli) => cli.command,
         Err(err) if err.use_stderr() => {
-            eprintln!("命令参数错误：{err}");
+            // clap 的诊断会回显多余的参数。误把 key 传在命令行时不显示原文。
+            if env::args_os().skip(1).take(2).eq(["api", "key"]) {
+                eprintln!("用法：aineo api key <id>，key 只能从标准输入读取");
+            } else {
+                eprintln!("命令参数错误：{err}");
+            }
             return ExitCode::FAILURE;
         }
         Err(err) => {
@@ -213,6 +222,7 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Api(cmd) => api::run(&home, cmd)?,
         Command::Migrate {
             id,
             dry_run,

@@ -22,6 +22,7 @@ impl Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_aineo"))
             .arg("mcp")
             .env("AINEO_HOME", tmp.path())
+            .env("AINEO_SECRETS_FILE", tmp.path().join("fake.json"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -116,12 +117,16 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有二十六个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有三十个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26);
+    assert_eq!(tools.len(), 30);
     for name in [
+        "list_connections",
+        "set_app_connection",
+        "set_default_connection",
+        "test_connection",
         "plan_migration",
         "migrate_app",
         "restore_migration",
@@ -157,6 +162,8 @@ fn 列出全部工具() {
             matches!(
                 name,
                 "list_apps"
+                    | "list_connections"
+                    | "test_connection"
                     | "plan_migration"
                     | "list_categories"
                     | "get_app"
@@ -406,4 +413,74 @@ fn 通过mcp编辑主分类与标签() {
     assert_eq!(m["tags"], json!(["生成"]));
     c.ok("set_category", json!({"id":"demo","category":null}));
     assert!(c.ok("get_app", json!({"id":"demo"}))["category"].is_null());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[allow(non_snake_case)]
+fn MCP列连接不含key() {
+    // 场景：凭据存在时，MCP 只能看到是否已设置，不能读写 key
+    let mut client = Client::connect();
+    fs::write(
+        client.tmp.path().join("connections.toml"),
+        "[[connection]]\nid='relay'\nname='中转'\nkind='openai'\nbase_url='https://example.com/v1'",
+    )
+    .unwrap();
+    fs::write(
+        client.tmp.path().join("fake.json"),
+        r#"{"relay":"fake-value"}"#,
+    )
+    .unwrap();
+    client.ok("set_default_connection", json!({"id":"relay"}));
+    let list = client.ok("list_connections", json!({}));
+    assert_eq!(list[0]["id"], "relay");
+    assert_eq!(list[0]["has_key"], true);
+    assert_eq!(list[0]["is_default"], true);
+    assert!(list[0].get("key").is_none() && !list.to_string().contains("fake-value"));
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[test]
+fn 注入后子进程误打印凭据不进入日志() {
+    // 场景：后台软件将注入的模拟值输出到标准输出和标准错误，日志和 MCP 均不能泄漏
+    let mut client = Client::connect();
+    let root = client.tmp.path().to_owned();
+    let dir = root.join("apps/x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id="x"
+name="测试"
+[run]
+program="cmd.exe"
+args=["/d","/c","probe.cmd"]
+cwd="."
+[source]
+kind="copy"
+[api]
+key_env="AINEO_TEST_INJECTED"
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("probe.cmd"), "@echo off\r\necho %AINEO_TEST_INJECTED%\r\necho %AINEO_TEST_INJECTED% 1>&2\r\nif defined AINEO_TEST_INJECTED echo ok>done\r\n").unwrap();
+    fs::write(
+        root.join("connections.toml"),
+        "[[connection]]\nid='relay'\nname='中转'\nkind='openai'\nbase_url='https://example.com'",
+    )
+    .unwrap();
+    fs::write(root.join("fake.json"), r#"{"relay":"fake-value"}"#).unwrap();
+    client.ok("set_app_connection", json!({"app":"x","choice":"relay"}));
+    client.ok("launch_app", json!({"id":"x"}));
+    let start = Instant::now();
+    while !dir.join("done").exists() || client.ok("get_app", json!({"id":"x"}))["running"] == true {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(50));
+    }
+    let logs = client.ok("read_logs", json!({"id":"x"}));
+    assert!(!logs.to_string().contains("fake-value"));
+    assert!(
+        !fs::read_to_string(dir.join("logs/latest.log"))
+            .unwrap()
+            .contains("fake-value")
+    );
 }
