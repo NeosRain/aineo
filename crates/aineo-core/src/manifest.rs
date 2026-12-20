@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<Api>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrate: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,6 +38,31 @@ pub struct Manifest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Component {
     pub dll: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Api {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<crate::api::Kind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_env: Option<String>,
+}
+
+impl Api {
+    pub fn accepts(&self, kind: crate::api::Kind) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&kind)
+    }
+    pub fn names(&self) -> [&str; 3] {
+        [
+            self.base_env.as_deref().unwrap_or("AINEO_API_BASE"),
+            self.key_env.as_deref().unwrap_or("AINEO_API_KEY"),
+            self.model_env.as_deref().unwrap_or("AINEO_API_MODEL"),
+        ]
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,6 +125,17 @@ impl Manifest {
                 || uri.host().is_none_or(str::is_empty)
             {
                 return Err("主页必须是 HTTP 或 HTTPS 网址".into());
+            }
+        }
+        if let Some(api) = &manifest.api {
+            let names = api.names();
+            for (i, name) in names.iter().enumerate() {
+                if name.trim().is_empty()
+                    || name.contains(['=', '\0'])
+                    || names[..i].iter().any(|v| v.eq_ignore_ascii_case(name))
+                {
+                    return Err("API 环境变量名无效或重复".into());
+                }
             }
         }
         manifest.validate()?;

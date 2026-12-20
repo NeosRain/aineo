@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod activity;
+pub mod api;
 pub mod backup;
 #[cfg(test)]
 mod fixtures;

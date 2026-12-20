@@ -8,6 +8,7 @@ import {
 } from "@fluentui/react-icons";
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
 import { t } from "./i18n";
+import { AppApi } from "./AppApi";
 import { Migration } from "./Migration";
 
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
@@ -140,6 +141,7 @@ export function Detail({ categories, changed, id, close, busy, act, running, rev
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>
         </dd>
+        <AppApi id={id} busy={busy} revision={revision}/>
         <dt>{t("tags")}</dt><dd className="metadata">
           {app.tags.map((name, i) => <button key={i} disabled={busy || saving}
             aria-label={t("deleteTag") + name}

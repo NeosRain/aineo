@@ -14,6 +14,26 @@
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
+## 接入 API 连接
+
+在 aineo.toml 加 `[api]`，软件读 `AINEO_API_BASE`/`AINEO_API_KEY`/`AINEO_API_MODEL` 即可。
+
+只给需要 API 且可信的软件添加这一段。已有软件使用其他变量名时，按它的文档改名即可，无需修改软件。以下各项均可省略。
+
+```
+[api]
+kinds = ["openai"]
+base_env = "OPENAI_BASE_URL"
+key_env = "OPENAI_API_KEY"
+model_env = "OPENAI_MODEL"
+```
+
+`kinds` 可选 `openai`、`anthropic`、`other`，省略时接受所有类型。连接没有模型时不设置模型变量。旧清单省略 `[api]` 时不注入。后台启动且实际注入 key 时，aineo 不记录软件的标准输出和标准错误，避免凭据进入日志或 MCP。前台运行时软件仍直接输出到终端。请勿在软件中打印或记录环境变量和请求头。
+
+在设置页添加 API 连接并设为默认，或用 `aineo api default <连接ID>`。软件详情页和 `aineo api use <软件ID> <连接ID|default|none>` 可单独指定、跟随默认或停用。连接选择保存在根目录的 `connections.toml`，key 单独存入 Windows 凭据管理器。请在密码框填写，或由本人通过标准输入向 `aineo api key <连接ID>` 提供一行，切勿放在命令行参数里。
+
+从 aineo 启动时才会向子进程注入。没有可用连接、缺少 key 或默认连接类型不匹配时，软件照常启动。外部双击或系统自启拿不到这次注入，软件可在本机调用 `aineo api get <软件ID> --json` 并直接从标准输出管道读取 `base_url`、`model`、`key`。没有可用连接时返回 `null`。结果含明文凭据，勿写文件、记日志或交给 Agent。
+
 ## 迁移
 
 顶层可写 `migrate = false` 禁止迁移，放在第一个表头之前。省略时，只有未运行、未列入 Windows 卸载列表的原地登记软件可以迁移。迁移记录和 `migrated_from` 由 aineo 管理，不要手填。

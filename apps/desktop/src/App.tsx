@@ -8,6 +8,7 @@ import {
   Add20Regular, Apps20Regular, Bot20Regular, CompassNorthwest20Regular,
   Grid20Regular, Library20Regular, List20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
+import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
 import { Detail, Icon, RunButton, Status, type Action } from "./Detail";
@@ -107,7 +108,7 @@ function Settings({ notify }: { notify: (message: string) => void }) {
         onClick={() => invoke("open_home").catch(e => notify(String(e)))}>{t("openRoot")}</button></dd>
       <dt>{t("version")}</dt><dd>{info[1]}</dd>
     </dl>}
-    <section><h3>{t("connection")}</h3></section>
+    <ApiConnections/>
     <section><h3>{t("tray")}</h3></section>
     <section><h3>{t("autostart")}</h3></section>
     <Teardown notify={notify}/>
