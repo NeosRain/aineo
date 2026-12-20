@@ -6,7 +6,7 @@ mod connections;
 mod tray;
 
 use aineo_core::{
-    action,
+    action, activity,
     home::{Home, resolve_home},
     install::InstallOptions,
     migrate, prefs,
@@ -27,9 +27,22 @@ async fn blocking<T: Send + 'static>(
     task: impl FnOnce(&Home) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let home = home.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || task(&home))
-        .await
-        .map_err(|e| format!("后台任务失败：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        activity::with_actor("界面".into(), || task(&home))
+    })
+    .await
+    .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
+#[tauri::command]
+async fn activity_page(
+    home: State<'_, Home>,
+    filter: activity::Filter,
+) -> Result<activity::Page, String> {
+    blocking(home, move |h| {
+        activity::query(h, filter).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -55,14 +68,16 @@ async fn plan_migration(
 #[tauri::command]
 async fn migrate_app(home: State<'_, Home>, id: String) -> Result<migrate::MigrationPlan, String> {
     blocking(home, move |h| {
-        migrate::run(h, &id).map_err(|e| e.to_string())
+        activity::record_result(h, &id, "migrate_app", migrate::run(h, &id))
+            .map_err(|e| e.to_string())
     })
     .await
 }
 #[tauri::command]
 async fn restore_migration(home: State<'_, Home>, id: String) -> Result<(), String> {
     blocking(home, move |h| {
-        migrate::restore(h, &id).map_err(|e| e.to_string())
+        activity::record_result(h, &id, "restore_migration", migrate::restore(h, &id))
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -264,14 +279,21 @@ async fn set_category(
     category: Option<String>,
 ) -> Result<(), String> {
     blocking(home, move |h| {
-        registry::set_category(h, &id, category).map_err(|e| e.to_string())
+        activity::record_result(
+            h,
+            &id,
+            "set_category",
+            registry::set_category(h, &id, category),
+        )
+        .map_err(|e| e.to_string())
     })
     .await
 }
 #[tauri::command]
 async fn set_tags(home: State<'_, Home>, id: String, tags: Vec<String>) -> Result<(), String> {
     blocking(home, move |h| {
-        registry::set_tags(h, &id, tags).map_err(|e| e.to_string())
+        activity::record_result(h, &id, "set_tags", registry::set_tags(h, &id, tags))
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -381,6 +403,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             home_dir,
+            activity_page,
             tray::set_tray_prefs,
             tray::fold_status,
             tray::set_fold,

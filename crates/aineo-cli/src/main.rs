@@ -2,7 +2,9 @@
 
 mod api;
 use aineo_core::{
-    action, backup, guide,
+    action,
+    activity::{self, Source},
+    backup, guide,
     home::{Home, resolve_home},
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
@@ -34,6 +36,21 @@ enum TrayCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 查看最近动态
+    Activity {
+        #[arg(long)]
+        app: Option<String>,
+        #[arg(long, conflicts_with = "me")]
+        agent: bool,
+        #[arg(long)]
+        me: bool,
+        #[arg(long)]
+        failed: bool,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// 查看托盘菜单或调整溢出区
     Tray {
         #[command(subcommand)]
@@ -220,7 +237,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    match run(command) {
+    match activity::with_actor("命令行".into(), || run(command)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -242,6 +259,53 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        Command::Activity {
+            app,
+            agent,
+            me,
+            failed,
+            limit,
+            json,
+        } => {
+            let source = if agent {
+                Source::Agent
+            } else if me {
+                Source::Me
+            } else {
+                Source::All
+            };
+            let rows = activity::query(
+                &home,
+                activity::Filter {
+                    app,
+                    source,
+                    failed_only: failed,
+                    limit,
+                    before: None,
+                },
+            )?
+            .records;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+            } else {
+                for row in rows {
+                    let status = if row.ok {
+                        "成功".into()
+                    } else {
+                        row.error.map_or("失败".into(), |e| format!("失败（{e}）"))
+                    };
+                    let line = format!(
+                        "{} {} {} {} {}",
+                        row.time,
+                        row.actor,
+                        row.action,
+                        row.app.as_deref().unwrap_or("-"),
+                        status
+                    );
+                    println!("{}", line.replace(['\r', '\n'], " "));
+                }
+            }
+        }
         Command::Tray { command } => match command {
             None => println!("{}", serde_json::to_string_pretty(&tray::menu(&home))?),
             Some(TrayCommand::Fold { id, state }) => {
@@ -263,7 +327,8 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 migrate::remove_old(&home, &id)?;
                 println!("已删除「{id}」的旧文件夹");
             } else {
-                let plan = migrate::run(&home, &id)?;
+                let plan =
+                    activity::record_result(&home, &id, "migrate_app", migrate::run(&home, &id))?;
                 println!(
                     "「{id}」已迁移至「{}」。确认可以删除旧文件夹「{}」后，运行 aineo migrate {id} --remove-old",
                     plan.to.display(),
@@ -272,7 +337,12 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::RestoreMigration { id } => {
-            migrate::restore(&home, &id)?;
+            activity::record_result(
+                &home,
+                &id,
+                "restore_migration",
+                migrate::restore(&home, &id),
+            )?;
             println!("已还原「{id}」");
         }
         Command::Teardown { restore, .. } => {
@@ -284,7 +354,12 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Autostart { id } => toggle::autostart(&home, &id)?,
         Command::Elevated { file } => migrate::elevated(&home, &file)?,
-        Command::Category { id, category, .. } => registry::set_category(&home, &id, category)?,
+        Command::Category { id, category, .. } => activity::record_result(
+            &home,
+            &id,
+            "set_category",
+            registry::set_category(&home, &id, category),
+        )?,
         Command::Tag { id, add, remove } => {
             let mut tags = registry::info(&home, &id)?.manifest.tags;
             for name in add {
@@ -293,7 +368,7 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             tags.retain(|name| !remove.contains(name));
-            registry::set_tags(&home, &id, tags)?;
+            activity::record_result(&home, &id, "set_tags", registry::set_tags(&home, &id, tags))?;
         }
         Command::Categories {
             add,
@@ -441,21 +516,26 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             entry,
             no_verify,
         } => {
-            let app = install::install(
+            let app = activity::record_app(
                 &home,
-                &repo,
-                InstallOptions {
-                    id,
-                    asset,
-                    entry,
-                    no_verify,
-                },
+                id.clone(),
+                "install",
+                install::install(
+                    &home,
+                    &repo,
+                    InstallOptions {
+                        id,
+                        asset,
+                        entry,
+                        no_verify,
+                    },
+                ),
             )?;
             println!("已安装：{} {}", app.manifest.id, app.manifest.version);
             show_install(&app);
         }
         Command::Update { id } => {
-            match install::update(&home, &id)? {
+            match activity::record_result(&home, &id, "update", install::update(&home, &id))? {
                 UpdateOutcome::UpToDate => println!("{id} 已是最新，无需更新"),
                 UpdateOutcome::Updated { from, to } => println!("已更新：{id} {from} → {to}"),
             }
@@ -540,12 +620,23 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 if !m.tags.is_empty() {
                     println!("标签：{}", m.tags.join("、"));
                 }
-                println!(
-                    "程序：{}\n参数：{:?}\n工作目录：{}",
-                    m.run.program,
-                    m.run.args,
-                    m.run.cwd.display()
-                );
+                println!("程序：{}", m.run.program);
+                if !m.run.args.is_empty() {
+                    let args = m
+                        .run
+                        .args
+                        .iter()
+                        .map(|a| {
+                            if a.is_empty() || a.contains(char::is_whitespace) || a.contains('"') {
+                                format!("\"{}\"", a.replace('"', "\\\""))
+                            } else {
+                                a.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    println!("参数：{}", args.join(" "));
+                }
+                println!("工作目录：{}", m.run.cwd.display());
                 if let aineo_core::manifest::Source::Local { path } = m.source {
                     println!("原文件夹：{}", path.display());
                 }
@@ -557,22 +648,32 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             entry,
             copy,
         } => {
-            let app = registry::register(&home, &path, RegisterOptions { id, entry, copy })?;
+            let app = activity::record_app(
+                &home,
+                id.clone(),
+                "register",
+                registry::register(&home, &path, RegisterOptions { id, entry, copy }),
+            )?;
             println!("已登记：{}", app.manifest.id);
         }
         Command::Uninstall { id, purge } => {
-            registry::uninstall(&home, &id, purge)?;
+            activity::record_result(
+                &home,
+                &id,
+                "uninstall",
+                registry::uninstall(&home, &id, purge),
+            )?;
             println!("已卸载：{id}");
         }
         Command::Run { id, wait } => {
             let mode = if wait { Mode::Wait } else { Mode::Detached };
-            match launch::launch(&home, &id, mode)? {
+            match activity::record_result(&home, &id, "launch", launch::launch(&home, &id, mode))? {
                 Launched::Detached { pid } => println!("已启动：{id}（pid {pid}）"),
                 Launched::Exited { code } => std::process::exit(code),
             }
         }
         Command::Stop { id } => {
-            launch::stop(&home, &id)?;
+            activity::record_result(&home, &id, "stop", launch::stop(&home, &id))?;
             println!("已停止：{id}");
         }
     }

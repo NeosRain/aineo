@@ -118,7 +118,12 @@ pub fn run(home: &Home, command: Api) -> Result<(), Box<dyn std::error::Error>> 
         }
         Api::Rm { id } => api::remove(home, s, &id)?,
         Api::Default { id } => api::set_default(home, &id)?,
-        Api::Use { app, choice } => api::set_app(home, &app, choice.as_str().into())?,
+        Api::Use { app, choice } => aineo_core::activity::record_result(
+            home,
+            &app,
+            "set_app_connection",
+            api::set_app(home, &app, choice.as_str().into()),
+        )?,
         Api::Test { id } => println!("{}", api::test(home, s, &id)?),
         Api::Key { id } => {
             let mut line = String::new();
