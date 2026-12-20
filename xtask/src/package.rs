@@ -90,7 +90,7 @@ mod tests {
         let dist = tmp.join("dist");
         let verify = r#"
 $ErrorActionPreference='Stop'
-$name='aineo-0.0.1-x86_64-windows.zip'
+$name='aineo-0.1.0-x86_64-windows.zip'
 $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $name).Hash.ToLowerInvariant()
 if ((Get-Content -Raw "$name.sha256").TrimEnd() -cne "$hash  $name") { throw '校验行不匹配' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

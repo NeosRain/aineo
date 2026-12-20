@@ -39,6 +39,6 @@ mod tests {
     #[test]
     fn 查询版本号得到工作区版本() {
         // 场景：任何时候，查询版本号，应该得到工作区 Cargo.toml 里写的版本
-        assert_eq!(version(), "0.0.1");
+        assert_eq!(version(), "0.1.0");
     }
 }

@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "aineo-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aineo-core",
  "aineo-mcp",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "aineo-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "codepage",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "aineo-desktop"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aineo-core",
  "serde",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aineo-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aineo-core",
  "rmcp",
@@ -5421,7 +5421,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "yoke"
