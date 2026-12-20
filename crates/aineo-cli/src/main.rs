@@ -358,9 +358,9 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                     };
                     let line = format!(
                         "{} {} {} {} {}",
-                        row.time,
+                        activity::format_time(row.time),
                         row.actor,
-                        row.action,
+                        activity::action_name(&row.action),
                         row.app.as_deref().unwrap_or("-"),
                         status
                     );

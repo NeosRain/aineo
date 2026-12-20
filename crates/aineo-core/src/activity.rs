@@ -276,6 +276,51 @@ pub(crate) fn tracked_outcome<T>(
     })
 }
 
+/// 操作名的中文说法，与桌面端「动态」页一致；未知名原样返回。
+pub fn action_name(action: &str) -> &str {
+    match action {
+        "set_toggle" => "切换开关",
+        "set_setting" => "修改设置",
+        "run_action" => "执行操作",
+        "launch" | "launch_app" => "启动",
+        "stop" | "stop_app" => "停止",
+        "write_config" => "改配置原文",
+        "restore_backup" => "还原备份",
+        "migrate_app" => "迁移",
+        "restore_migration" => "还原迁移",
+        "install" | "install_app" => "安装",
+        "update" | "update_app" => "更新",
+        "uninstall" | "uninstall_app" => "卸载",
+        "register" | "register_app" => "登记",
+        "create_app" => "创建软件",
+        "set_app_connection" => "指定 API 连接",
+        "set_default_connection" => "设置默认连接",
+        "set_category" => "修改主分类",
+        "set_tags" => "修改标签",
+        other => other,
+    }
+}
+
+/// 把动态里的秒数按本机时区显示成「年-月-日 时:分:秒」。
+pub fn format_time(seconds: u64) -> String {
+    format_time_in(seconds, &chrono::Local)
+}
+
+fn format_time_in<Tz: chrono::TimeZone>(seconds: u64, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    i64::try_from(seconds)
+        .ok()
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        .map(|t| {
+            t.with_timezone(zone)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| seconds.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +461,23 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].time, 2);
         assert_eq!(records[1].time, 1);
+    }
+
+    #[test]
+    fn 操作名显示中文() {
+        // 场景：命令行列出动态时，操作名与桌面端一致，未知名原样显示
+        assert_eq!(action_name("set_toggle"), "切换开关");
+        assert_eq!(action_name("install"), "安装");
+        assert_eq!(action_name("launch_app"), "启动");
+        assert_eq!(action_name("set_app_connection"), "指定 API 连接");
+        assert_eq!(action_name("something_new"), "something_new");
+    }
+
+    #[test]
+    fn 时间按时区显示() {
+        // 场景：动态里的秒数按所在时区显示成年月日时分秒
+        let east8 = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+        assert_eq!(format_time_in(1_797_743_411, &east8), "2026-12-20 13:10:11");
+        assert_eq!(format_time_in(u64::MAX, &east8), u64::MAX.to_string());
     }
 }
