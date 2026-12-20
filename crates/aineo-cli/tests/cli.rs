@@ -1,4 +1,21 @@
 #[test]
+fn 目录校验() {
+    // 场景：校验损坏的目录清单时，命令失败并指出具体文件，不生成索引
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("apps/demo")).unwrap();
+    fs::write(root.join("apps/demo/aineo.toml"), "[bad").unwrap();
+    let out = aineo(root, &["catalog", "check", root.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("demo") && error.contains("aineo.toml"),
+        "{error}"
+    );
+    assert!(!root.join("index.json").exists());
+}
+
+#[test]
 fn 打印托盘菜单() {
     // 场景：CLI 打印托盘模型，未适配软件的操作禁用
     let tmp = tempfile::tempdir().unwrap();
@@ -718,4 +735,34 @@ fn 信息输出可读() {
             assert!(text.lines().any(|s| s == "参数：run \"a b\""));
         }
     }
+}
+
+#[test]
+fn 生成和列出软件目录() {
+    // 场景：校验合法目录不落盘，生成索引后从同源缓存离线列出软件和安装状态
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("catalog");
+    let root = tmp.path();
+    fs::create_dir_all(dir.join("apps/tool")).unwrap();
+    fs::write(dir.join("apps/tool/aineo.toml"), "id='tool'\nname='Tool'\n[run]\nprogram='tool.exe'\ncwd='app'\n[source]\nkind='github-release'\nrepo='owner/tool'\nentry='tool.exe --quiet'").unwrap();
+    let path = dir.to_str().unwrap();
+    assert!(aineo(root, &["catalog", "check", path]).status.success());
+    assert!(!dir.join("index.json").exists());
+    assert!(aineo(root, &["catalog", "build", path]).status.success());
+    let mut index: Value =
+        serde_json::from_slice(&fs::read(dir.join("index.json")).unwrap()).unwrap();
+    assert_eq!(index["apps"][0]["entry"], "tool.exe --quiet");
+    assert!(index.get("stale").is_none());
+    fs::write(
+        root.join("settings.toml"),
+        "catalog_url='https://127.0.0.1:1/'",
+    )
+    .unwrap();
+    fs::create_dir(root.join("cache")).unwrap();
+    index["catalog_url"] = json!("https://127.0.0.1:1");
+    fs::write(root.join("cache/catalog.json"), index.to_string()).unwrap();
+    let list = json_output(root, &["catalog", "list", "--json"]);
+    assert_eq!(list["apps"][0]["id"], "tool");
+    assert_eq!(list["apps"][0]["status"], "available");
+    assert_eq!(list["stale"], false);
 }

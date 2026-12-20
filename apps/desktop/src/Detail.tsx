@@ -22,7 +22,7 @@ type AppDetail = AppView & {
   source_location: { Url: string } | { Folder: string };
 };
 
-export function Icon({ app }: { app: AppView }) {
+export function Icon({ app }: { app: Pick<AppView, "name" | "id"> }) {
   return <span aria-hidden className="icon" style={{ backgroundColor: iconColor(app.id) }}>
     {Array.from(app.name || app.id)[0]}
   </span>;

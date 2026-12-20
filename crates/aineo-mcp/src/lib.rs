@@ -50,6 +50,12 @@ impl ServerHandler for Server {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct SearchCatalog {
+    query: Option<String>,
+    category: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct AppId {
     id: String,
 }
@@ -248,6 +254,36 @@ struct AppConnection {
 
 #[tool_router]
 impl Server {
+    #[tool(
+        description = "按关键词和主分类搜索软件目录，返回 GitHub 仓库与安装参数",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_catalog(
+        &self,
+        Parameters(args): Parameters<SearchCatalog>,
+    ) -> Result<String, String> {
+        self.read(move |home| {
+            let mut index = aineo_core::catalog::fetch(home, false)?;
+            let query = args
+                .query
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .to_lowercase();
+            let category = args.category.as_deref().filter(|v| !v.is_empty());
+            index.apps.retain(|item| {
+                category.is_none_or(|c| item.category.as_deref() == Some(c))
+                    && [&item.id, &item.name, &item.description, &item.repo]
+                        .into_iter()
+                        .chain(item.category.iter())
+                        .chain(&item.tags)
+                        .any(|value| value.to_lowercase().contains(&query))
+            });
+            Ok(json!({"apps":index.apps,"stale":index.stale}))
+        })
+        .await
+    }
+
     #[tool(
         description = "列出 API 连接和默认标记，只显示是否已存 key",
         annotations(read_only_hint = true)

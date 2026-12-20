@@ -6,7 +6,7 @@ mod connections;
 mod tray;
 
 use aineo_core::{
-    action, activity,
+    action, activity, catalog,
     home::{Home, resolve_home},
     install::InstallOptions,
     migrate, prefs,
@@ -32,6 +32,46 @@ async fn blocking<T: Send + 'static>(
     })
     .await
     .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
+#[tauri::command]
+async fn catalog_list(home: State<'_, Home>, refresh: bool) -> Result<catalog::Listing, String> {
+    blocking(home, move |h| {
+        catalog::local_list(h, refresh).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn catalog_update_available(home: State<'_, Home>, id: String) -> Result<bool, String> {
+    blocking(home, move |h| Ok(catalog::update_available(h, &id))).await
+}
+
+#[tauri::command]
+async fn catalog_install(
+    home: State<'_, Home>,
+    id: String,
+    repo: String,
+    manifest_sha256: String,
+) -> Result<(), String> {
+    blocking(home, move |h| {
+        let result = catalog::install_selected(h, &id, Some((&repo, &manifest_sha256)));
+        activity::record_app(h, Some(id), "install", result)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_catalog_url(
+    home: State<'_, Home>,
+    catalog_url: String,
+) -> Result<prefs::Prefs, String> {
+    blocking(home, move |h| {
+        prefs::set_catalog_url(h, &catalog_url).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -404,6 +444,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             home_dir,
             activity_page,
+            catalog_list,
+            catalog_update_available,
+            catalog_install,
+            set_catalog_url,
             tray::set_tray_prefs,
             tray::fold_status,
             tray::set_fold,

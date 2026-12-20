@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tray: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,8 +110,13 @@ impl Source {
 
 impl Manifest {
     pub(crate) fn parse(text: &str, folder: &str) -> Result<Self, String> {
-        let mut manifest: Self =
+        let manifest: Self =
             toml::from_str(text).map_err(|e| format!("清单格式错误：{}", e.message()))?;
+        manifest.checked(folder)
+    }
+
+    pub(crate) fn checked(self, folder: &str) -> Result<Self, String> {
+        let mut manifest = self;
         if !crate::id::is_valid_id(&manifest.id) || manifest.id != folder {
             return Err(format!(
                 "软件 ID「{}」不合法或与文件夹名不一致",

@@ -274,3 +274,27 @@ dialog.migration { width: min(500px, 90vw); max-height: 85vh; overflow-y: auto; 
   .activity-row > :nth-child(4) { grid-column: 2 / -1; }
   .activity-error { grid-column: 1 / -1; }
 }
+
+.catalog-url input { flex: 1; }
+.discover { max-width: 1240px; margin: 0 auto; overflow-wrap: anywhere; }
+.discover > header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.discover .search { flex: 1; max-width: 460px; margin-right: auto; min-width: 160px; }
+.discover > [role=status] { color: var(--warn); margin-top: 14px; }
+.discover .empty { min-height: 290px; text-align: center; }
+.discover .tabs button { max-width: 100%; white-space: normal; height: auto; min-height: 32px; }
+.catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 14px; margin-top: 18px; }
+.catalog-grid article {
+  min-width: 0; display: flex; flex-direction: column; gap: 12px;
+  padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.catalog-grid h2 { font-size: 16px; }
+.catalog-grid small { font-size: 12px; color: var(--acc); }
+.catalog-grid p { color: var(--fg2); line-height: 1.65; min-height: 3.3em; }
+.catalog-grid footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: nowrap; }
+.catalog-grid footer span {
+  margin-right: auto; color: var(--fg2); font-size: 12px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.catalog-grid footer button { min-width: 72px; }
+.discover dialog [role=status] { margin-top: 16px; }

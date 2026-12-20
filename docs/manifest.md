@@ -63,12 +63,15 @@ apps/admask/
 
 ## 从 GitHub Release 安装
 
+从[软件目录](catalog.md)安装时，安装器在清单顶层写入可选字段 `catalog`，值为目录中的软件 ID。旧清单无需修改。直接按仓库安装时省略该字段，更新仍按 `[source]` 中的实际来源进行。
+
 `aineo install owner/tool` 也接受 `github.com/owner/tool` 和 `https://github.com/owner/tool`。默认按仓库名生成 ID，可用 `--id` 指定。安装只准备本体和清单，不执行程序。
 
 ```toml
 id = "tool"
 name = "tool"
 version = "v1.2.0"
+# catalog = "tool"  # 仅从软件目录安装时写入
 description = ""
 
 [run]
