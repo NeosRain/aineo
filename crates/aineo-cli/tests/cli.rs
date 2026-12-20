@@ -663,3 +663,59 @@ fn 接管命令要求明确指定开关() {
         );
     }
 }
+
+#[test]
+fn 启停失败也有动态() {
+    // 场景：命令行停止不存在的软件，按本人和软件筛选能查到失败原因
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(!aineo(tmp.path(), &["stop", "absent"]).status.success());
+    let rows = json_output(
+        tmp.path(),
+        &["activity", "--me", "--app", "absent", "--failed", "--json"],
+    );
+    assert_eq!(rows[0]["action"], "stop");
+    assert!(rows[0]["error"].as_str().unwrap().contains("absent"));
+}
+
+#[test]
+fn 动态命令筛选() {
+    // 场景：命令行操作失败且已有成功记录，只看失败时标明命令行来源
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("activity.jsonl"),
+        concat!(
+            r#"{"time":1,"actor":"aineo","action":"stop","app":"x","ok":true,"detail":""}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    assert!(
+        !aineo(tmp.path(), &["action", "demo", "missing"])
+            .status
+            .success()
+    );
+    let rows = json_output(tmp.path(), &["activity", "--failed", "--json"]);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["actor"], "命令行");
+    assert_eq!(rows[0]["ok"], false);
+    assert!(rows[0]["error"].is_string());
+}
+
+#[test]
+fn 信息输出可读() {
+    // 场景：查看入口，省略空参数并用引号包住带空格的参数
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    for args in ["[]", "['run','a b']"] {
+        fs::write(dir.join("aineo.toml"),format!("id='demo'\nname='Demo'\n[run]\nprogram='demo.exe'\ncwd='app'\nargs={args}\n[source]\nkind='copy'")).unwrap();
+        let output = aineo(tmp.path(), &["info", "demo"]);
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        if args == "[]" {
+            assert!(!text.contains("参数"));
+        } else {
+            assert!(text.lines().any(|s| s == "参数：run \"a b\""));
+        }
+    }
+}

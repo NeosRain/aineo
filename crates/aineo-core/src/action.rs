@@ -133,7 +133,15 @@ pub fn run(home: &Home, id: &str, key: &str) -> Result<ActionOutcome> {
                 stderr: stderr.finish(&path)?,
             })
         },
-        |out| !out.timed_out && out.code == 0,
+        |out| {
+            if out.timed_out {
+                Some("操作超时".into())
+            } else if out.code != 0 {
+                Some(format!("操作退出码为 {}", out.code))
+            } else {
+                None
+            }
+        },
     )
 }
 #[cfg(test)]

@@ -80,7 +80,13 @@ pub async fn set_app_connection(
     choice: String,
 ) -> Result<(), String> {
     blocking(home, move |h| {
-        api::set_app(h, &id, choice.as_str().into()).map_err(|e| e.to_string())
+        aineo_core::activity::record_result(
+            h,
+            &id,
+            "set_app_connection",
+            api::set_app(h, &id, choice.as_str().into()),
+        )
+        .map_err(|e| e.to_string())
     })
     .await
 }

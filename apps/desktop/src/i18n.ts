@@ -1,5 +1,8 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  allSources:"全部", myself:"我自己", allApps:"全部软件", failedOnly:"只看失败",
+  moreActivity:"加载更多", allActivity:"查看全部", noActivity:"暂无动态", failed:"失败",
+  noReason:"未记录失败原因",
   migrate:"迁移到 aineo", migratedFrom:"迁移自", restoreMigration:"还原迁移",
   removeOld:"删除旧文件夹", removeQuestion:"迁移完成，删除旧文件夹？", retain:"保留旧文件夹",
   admin:"需要管理员权限，请在系统提示中确认。", noAdmin:"无需管理员权限。",

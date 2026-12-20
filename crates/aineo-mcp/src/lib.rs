@@ -95,7 +95,19 @@ struct Uninstall {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum ActivitySource {
+    All,
+    Agent,
+    Me,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Recent {
+    app: Option<String>,
+    source: Option<ActivitySource>,
+    #[serde(default)]
+    failed_only: bool,
     /// 返回条数，默认 50。
     limit: Option<usize>,
 }
@@ -198,6 +210,7 @@ impl Server {
                 action: action.into(),
                 app,
                 ok: result.is_ok(),
+                error: result.as_ref().err().map(ToString::to_string),
                 detail,
             };
             if let Err(e) = activity::append(&home, &record) {
@@ -535,8 +548,27 @@ impl Server {
         &self,
         Parameters(args): Parameters<Recent>,
     ) -> Result<String, String> {
-        self.read(move |home| Ok(json!(activity::recent(home, args.limit.unwrap_or(50))?)))
-            .await
+        self.read(move |home| {
+            let source = match args.source.unwrap_or(ActivitySource::All) {
+                ActivitySource::All => activity::Source::All,
+                ActivitySource::Agent => activity::Source::Agent,
+                ActivitySource::Me => activity::Source::Me,
+            };
+            Ok(json!(
+                activity::query(
+                    home,
+                    activity::Filter {
+                        app: args.app,
+                        source,
+                        failed_only: args.failed_only,
+                        limit: args.limit.unwrap_or(50),
+                        before: None
+                    }
+                )?
+                .records
+            ))
+        })
+        .await
     }
 
     #[tool(description = "原地登记本地软件文件夹，或拷贝本体后登记")]

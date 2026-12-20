@@ -12,6 +12,7 @@ import {
   Add20Regular, Bot20Regular, CompassNorthwest20Regular,
   Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
+import { ActivityPage } from "./Activity";
 import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
@@ -164,6 +165,7 @@ function Settings({ notify, prefs, setPrefs }: Notice & Preferences) {
 }
 
 export function App({ prefs, setPrefs, themeError }: Preferences & { themeError: string }) {
+  const [activityApp, setActivityApp] = useState("");
   const [page, setPage] = useState<Page>("library");
   const categories = prefs?.categories ?? [];
   const [byTags, setByTags] = useState(false);
@@ -225,7 +227,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   }, [page, revision, setPrefs]);
 
   useEffect(() => {
-    if (page !== "library") return;
+    if (page !== "library" && page !== "agent") return;
     let active = true;
     let timer: number;
     async function read() {
@@ -235,7 +237,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
       } catch (e) {
         if (active) setError(String(e));
       } finally {
-        if (active) timer = window.setTimeout(read, 3000);
+        if (active && page === "library") timer = window.setTimeout(read, 3000);
       }
     }
     read();
@@ -273,7 +275,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     <nav>{(Object.keys(pages) as Page[]).map(key => {
       const Glyph = pages[key];
       return <button key={key} {...iconButtonProps(key)} aria-current={page === key}
-        onClick={() => { setPage(key); select(null); }}>
+        onClick={() => { setActivityApp(""); setPage(key); select(null); }}>
         <Glyph/><span>{t(key)}</span>
       </button>;
     })}</nav>
@@ -281,7 +283,12 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
       {page === "settings" ? <>
         {loadError && <p role="alert">{loadError}</p>}
         <Settings notify={notify} prefs={prefs} setPrefs={setPrefs}/>
-      </> : page !== "library" ?
+      </> : page === "agent" ?
+        <>
+        {error && <p role="alert">{error}</p>}
+        <ActivityPage key={activityApp} initialApp={activityApp} apps={view?.apps ?? []}
+          open={id => { setQuery(""); select(id); setPage("library"); }}/>
+        </> : page !== "library" ?
         <div className="empty"><PageIcon/><h2>{t(page)}</h2>{t("soon")}</div> : <>
         <div className="sidebar">
           <div className="search"><Search16Regular/><input type="search" placeholder={t("search")}
@@ -307,7 +314,8 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
           </div>
           <button onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
         </div>
-        {selected ? <Detail takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
+        {selected ? <Detail showActivity={() => { setActivityApp(selected); setPage("agent"); }}
+          takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
           key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
           revision={revision} busy={!!busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}

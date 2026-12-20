@@ -230,6 +230,10 @@ fn change_category(home: &Home, name: &str, new: Option<&str>) -> Result<Prefs> 
 }
 
 pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
+    atomic_write_bytes(path, text.as_bytes())
+}
+
+pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let temp = path.with_file_name(format!(
@@ -238,7 +242,7 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let mut f = fs::File::create_new(&temp).map_err(io_error(&temp))?;
-    let result = f.write_all(text.as_bytes()).and_then(|_| f.sync_all());
+    let result = f.write_all(bytes).and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = result.and_then(|_| fs::rename(&temp, path)) {
         fs::remove_file(&temp).map_err(|cleanup| {
