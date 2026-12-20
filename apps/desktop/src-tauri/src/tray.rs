@@ -41,7 +41,7 @@ pub async fn set_fold(home: State<'_, Home>, id: String, on: bool) -> Result<(),
     .await
 }
 
-fn show(app: &AppHandle) -> Result<(), String> {
+pub(super) fn show(app: &AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or("找不到 aineo 主窗口")?;
@@ -301,7 +301,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build(app)?;
-    if !std::env::args_os().skip(1).any(|arg| arg == "--tray") {
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if crate::should_show(&args) {
         show(app.handle())?;
     }
     Ok(())
