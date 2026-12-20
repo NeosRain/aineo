@@ -6,3 +6,5 @@
 - 模块：apps/desktop/src/main.tsx（FluentProvider 固定 webLightTheme）、src/style.css（约 60 处写死颜色）
 - 根因：没有主题层——颜色未用变量/令牌，主题未跟随 prefers-color-scheme，也无手动选择
 - 关联：无
+
+修复：d83faf7 · 测试：src/model/theme.test.ts「解析主题」、aineo_core::prefs::tests::主题偏好默认跟随系统并可保存 · 版本：main
