@@ -126,3 +126,13 @@ autostart = { schtask = "AutoHideTaskbarToggle" }
 ```
 
 `aineo toggle toggletaskbar enabled off` 会同时停止进程和自启。Agent 先用 `get_settings` 核对开关、各部分状态和错误，再用 `set_toggle`。混合状态为 `mixed`。
+
+### 接管自启
+
+普通权限下修改最高权限计划任务时，开关先返回「接管自启」提示，进程保持原状。请本人点击开关下的「接管自启」，或执行 `aineo toggle toggletaskbar enabled --takeover` 并确认一次 UAC。MCP 不发起提权。拒绝授权会保留原任务和清单。
+
+接管保留触发器、运行级别和原有开关状态。清单改为 `autostart = { aineo = "toggletaskbar" }`，下次登录由 `\aineo\toggletaskbar` 调用根目录的 `aineo.exe autostart toggletaskbar`。开关只改软件文件夹内 `autostart.json` 的 `enabled` 并启停进程。关闭时登录命令直接成功退出，开启时按清单入口后台启动并记录运行状态。任务不存在或已停用时，状态中会显示错误。
+
+迁移已接管的软件会复用该任务。还原迁移或 `aineo teardown --restore` 会按保存的 XML 恢复旧任务，并删除对应的 aineo 任务。还原最高权限任务也需要本人确认。
+
+**安全提示**　最高权限任务会运行根目录的程序，软件也继承该权限。请确保根目录、清单和入口程序仅由可信用户写入，避免放到多人共享的可写目录。

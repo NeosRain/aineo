@@ -365,7 +365,7 @@ fn terminate(id: &str, path: &Path, process: &Process) -> Result<()> {
                 format!(
                     "停止软件「{id}」失败：taskkill {} {}",
                     output.status,
-                    String::from_utf8_lossy(&output.stderr)
+                    crate::oem::decode(&output.stderr)
                 ),
             ));
         }

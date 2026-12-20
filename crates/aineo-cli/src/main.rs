@@ -99,12 +99,17 @@ enum Command {
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
+    #[command(hide = true)]
+    Autostart { id: String },
     /// 打开或关闭开关
     Toggle {
         id: String,
         toggle: String,
-        #[arg(value_parser=["on","off"])]
-        state: String,
+        #[arg(value_parser=["on","off"],required_unless_present="takeover")]
+        state: Option<String>,
+        /// 接管自启（本人一次授权）
+        #[arg(long, conflicts_with = "state")]
+        takeover: bool,
     },
     /// 执行一次操作
     Action { id: String, action: String },
@@ -277,6 +282,7 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 println!("已保留所有软件和配置，退出后可删除 aineo 程序，装回同一目录即可读取。");
             }
         }
+        Command::Autostart { id } => toggle::autostart(&home, &id)?,
         Command::Elevated { file } => migrate::elevated(&home, &file)?,
         Command::Category { id, category, .. } => registry::set_category(&home, &id, category)?,
         Command::Tag { id, add, remove } => {
@@ -363,14 +369,25 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             };
             println!("{}", json!(settings::set(&home, &id, &setting, value)?));
         }
-        Command::Toggle { id, toggle, state } => println!(
+        Command::Toggle {
+            id,
+            toggle,
+            takeover: true,
+            ..
+        } => {
+            toggle::takeover_toggle(&home, &id, &toggle)?;
+            println!("软件「{id}」已接管自启");
+        }
+        Command::Toggle {
+            id, toggle, state, ..
+        } => println!(
             "{}",
             json!(toggle::set(
                 &home,
                 &toggle::SystemHost,
                 &id,
                 &toggle,
-                state == "on"
+                state.as_deref() == Some("on")
             )?)
         ),
         Command::Action { id, action } => {

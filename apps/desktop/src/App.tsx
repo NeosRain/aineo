@@ -1,3 +1,4 @@
+import type { Takeover } from "./model/settings";
 import { runState } from "./runState";
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -174,20 +175,27 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState("");
   const [revision, refresh] = useState(0);
+  const [takeover, setTakeover] = useState<Takeover>();
   const [toast, notify] = useState("");
   const PageIcon = pages[page];
 
   useEffect(() => {
     if (!isTauri()) return;
+    function showDetail(id: string) {
+      setPage("library");
+      setQuery("");
+      setView(undefined);
+      select(id);
+      refresh(n => n + 1);
+    }
     const subscriptions = [
       listen<string>("tray-error", e => notify(e.payload)),
       listen("tray-changed", () => refresh(n => n + 1)),
-      listen<string>("tray-detail", e => {
-        setPage("library");
-        setQuery("");
-        setView(undefined);
-        select(e.payload);
-        refresh(n => n + 1);
+      listen<string>("tray-detail", e => showDetail(e.payload)),
+      listen<[string, string, string]>("tray-takeover", e => {
+        const [id, key, message] = e.payload;
+        setTakeover({ id, key, message });
+        showDetail(id);
       }),
     ];
     for (const subscription of subscriptions) subscription.catch(e => notify(String(e)));
@@ -299,7 +307,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
           </div>
           <button onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
         </div>
-        {selected ? <Detail categories={categories} changed={() => refresh(n => n + 1)}
+        {selected ? <Detail takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
           key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
           revision={revision} busy={!!busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}

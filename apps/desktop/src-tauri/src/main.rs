@@ -197,8 +197,23 @@ async fn set_toggle(
     id: String,
     key: String,
     on: bool,
-) -> Result<toggle::ToggleView, String> {
-    blocking(home, move |home| api::set_toggle(home, &id, &key, on)).await
+) -> Result<toggle::ToggleView, serde_json::Value> {
+    blocking(home, move |home| Ok(api::set_toggle(home, &id, &key, on)))
+        .await?
+        .map_err(|e| match e {
+            registry::Error::NeedsTakeover => {
+                serde_json::json!({"kind":"NeedsTakeover","message":e.to_string()})
+            }
+            _ => e.to_string().into(),
+        })
+}
+
+#[tauri::command]
+async fn takeover(home: State<'_, Home>, id: String, key: String) -> Result<(), String> {
+    blocking(home, move |home| {
+        toggle::takeover_toggle(home, &id, &key).map_err(|e| format!("软件「{id}」：{e}"))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -379,6 +394,7 @@ fn main() {
             list_backups,
             restore_backup,
             set_toggle,
+            takeover,
             run_action,
             get_prefs,
             set_prefs,

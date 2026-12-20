@@ -5,7 +5,7 @@ use crate::registry::{self, Result, checked_child, io_error};
 use std::fs;
 
 /// 最近一次后台运行的日志末尾 `lines` 行；从没后台运行过时为空。
-/// 非 UTF-8 的输出（比如中文 Windows 上的 GBK）按有损方式显示，不报错。
+/// 非 UTF-8 的命令输出按 Windows OEM 代码页解码。
 pub fn tail(home: &Home, id: &str, lines: usize) -> Result<Vec<String>> {
     let app = registry::info(home, id)?;
     let logs = app.dir.join("logs");
@@ -17,7 +17,7 @@ pub fn tail(home: &Home, id: &str, lines: usize) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let bytes = fs::read(&latest).map_err(io_error(&latest))?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = crate::oem::decode(&bytes);
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(lines);
     Ok(all[start..].iter().map(|line| line.to_string()).collect())

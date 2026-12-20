@@ -17,6 +17,35 @@ impl Host for Windows {
     fn processes(&self) -> &dyn toggle::Host {
         &toggle::SystemHost
     }
+    fn export(&self, name: &str, id: &str) -> Result<Task> {
+        let script = r#"
+$s=New-Object -ComObject Schedule.Service
+$s.Connect()
+$t=$s.GetFolder('\').GetTask($env:AINEO_TASK)
+if ($t.Path -ne $env:AINEO_TASK -or $t.Definition.Principal.RunLevel -ne 1) {throw "不是指定的最高权限任务 $env:AINEO_TASK"}
+@{xml=$t.Xml;enabled=$t.Enabled} | ConvertTo-Json -Compress
+"#;
+        let xml = execute(powershell(script)?.env("AINEO_TASK", name))?;
+        #[derive(Deserialize)]
+        struct Snapshot {
+            xml: String,
+            enabled: bool,
+        }
+        let snapshot: Snapshot = serde_json::from_str(&xml).map_err(|e| {
+            invalid(
+                Path::new(name),
+                format!("软件「{id}」无法导出计划任务：{e}"),
+            )
+        })?;
+        Ok(Task {
+            old_name: name.into(),
+            old_xml: snapshot.xml,
+            new_name: format!(r"\aineo\{id}"),
+            admin: true,
+            enabled: Some(snapshot.enabled),
+            reused: false,
+        })
+    }
     fn desktop(&self) -> Result<PathBuf> {
         let path = execute(&mut powershell(
             "[Environment]::GetFolderPath('DesktopDirectory')",
@@ -37,6 +66,15 @@ impl Host for Windows {
             .map_err(|e| invalid(from, format!("无法读取软件「{id}」的系统信息：{e}")))
     }
     fn apply(&mut self, step: &Step) -> Result<()> {
+        if let Step::Create {
+            forward: true,
+            action: Some(action),
+            ..
+        } = step
+            && !checked_child(&action.exe)?.is_some_and(|meta| meta.is_file())
+        {
+            return Err(invalid(&action.exe, "根目录缺少自启命令 aineo.exe"));
+        }
         let mut cmd = match step {
             Step::Com { path, register } => {
                 let mut cmd = utility("regsvr32.exe")?;
@@ -162,7 +200,9 @@ pub fn elevated(home: &Home, file: &Path) -> Result<()> {
     let result_path = result_path(file);
     let mut result = fs::File::create_new(&result_path).map_err(io_error(&result_path))?;
     let outcome = (|| {
-        stopped(home, &r.id, &Windows)?;
+        if !matches!(mode, Mode::Takeover | Mode::Release) {
+            stopped(home, &r.id, &Windows)?;
+        }
         admin_steps(&mut Windows, &app, &r, mode)
     })();
     let message = outcome.as_ref().err().map(ToString::to_string);

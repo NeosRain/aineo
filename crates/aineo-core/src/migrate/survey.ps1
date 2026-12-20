@@ -56,6 +56,7 @@ if (!$result.installed) {
                 $result.tasks += @{
                     old_name=$task.Path; old_xml=$task.Xml; new_name=$name
                     admin=($task.Definition.Principal.RunLevel -eq 1)
+                    enabled=$(if ($number -eq 1) { $task.Enabled })
                 }
             }
         }

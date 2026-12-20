@@ -23,7 +23,16 @@ if ($step.op -eq 'Delete') {
     $folder = $service.GetFolder([IO.Path]::GetDirectoryName($d.name))
     $task = $folder.GetTask([IO.Path]::GetFileName($d.name))
     if ($task.Path -ne $d.name) { throw "计划任务名称不符 $($d.name)" }
-    $null = ReadAction $task.Xml $d.root
+    if ($d.action) {
+        $actions = $task.Definition.Actions
+        if ($actions.Count -ne 1 -or $actions.Item(1).Type -ne 0 -or
+            $actions.Item(1).Path -ne $d.action.exe -or $actions.Item(1).Arguments -cne $d.action.args) {
+            throw "计划任务已被替换 $($task.Path)"
+        }
+    } else {
+        $null = ReadAction $task.Xml $d.root
+        if ($d.xml -and $task.Xml -cne $d.xml) { throw "计划任务已改变 $($task.Path)" }
+    }
     $folder.DeleteTask($task.Name,0)
     return
 }
@@ -37,12 +46,24 @@ if ($d.forward) {
     $oldTask = $oldFolder.GetTask([IO.Path]::GetFileName($t.old_name))
     if ($oldTask.Xml -cne $t.old_xml) { throw "计划任务已改变 $($t.old_name)" }
     $name = $t.new_name
-    $command = CheckedPath $exec.Command $d.from
-    $exec.Command = $d.to + $command.Substring($d.from.Length)
-    if ($exec.WorkingDirectory) {
-        $cwd = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($exec.WorkingDirectory))
-        if ($cwd -eq $d.from -or $cwd.StartsWith($d.from + '\', [StringComparison]::OrdinalIgnoreCase)) {
-            $exec.WorkingDirectory = $d.to + $cwd.Substring($d.from.Length)
+    if ($d.action) {
+        if (!(Test-Path -LiteralPath $d.action.exe -PathType Leaf)) { throw "找不到 $($d.action.exe)" }
+        $exec.Command = $d.action.exe
+        if ($null -eq $exec.Arguments) {
+            $null = $exec.AppendChild($doc.CreateElement('Arguments',$exec.NamespaceURI))
+        }
+        $exec.Arguments = $d.action.args
+        $cwd = $exec.SelectSingleNode("*[local-name()='WorkingDirectory']")
+        if ($cwd) { $null = $exec.RemoveChild($cwd) }
+        if ($null -ne $doc.Task.Settings.Enabled) { $doc.Task.Settings.Enabled = 'true' }
+    } else {
+        $command = CheckedPath $exec.Command $d.from
+        $exec.Command = $d.to + $command.Substring($d.from.Length)
+        if ($exec.WorkingDirectory) {
+            $cwd = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($exec.WorkingDirectory))
+            if ($cwd -eq $d.from -or $cwd.StartsWith($d.from + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $exec.WorkingDirectory = $d.to + $cwd.Substring($d.from.Length)
+            }
         }
     }
     if ($doc.Task.RegistrationInfo.URI) { $doc.Task.RegistrationInfo.URI = $name }

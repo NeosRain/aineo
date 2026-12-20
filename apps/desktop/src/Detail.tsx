@@ -1,3 +1,4 @@
+import type { Takeover } from "./model/settings";
 import { runState } from "./runState";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -87,7 +88,8 @@ function FoldSwitch({ id, busy, running }: { id: string; busy: boolean; running:
   </section>;
 }
 
-export function Detail({ categories, changed, id, busy, act, running, revision, notify }: {
+export function Detail({ takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+  takeover?: Takeover; setTakeover: (value?: Takeover) => void;
   categories: string[]; changed: () => void;
   id: string; busy: boolean; act: Action;
   running?: boolean; revision: number; notify: (message: string) => void;
@@ -167,7 +169,7 @@ export function Detail({ categories, changed, id, busy, act, running, revision, 
         </Menu>
       </div>
       <Suspense fallback={null}>
-        <SoftwareSettings id={id} busy={busy} revision={revision} running={app.running}
+        <SoftwareSettings takeover={takeover} setTakeover={setTakeover} id={id} busy={busy} revision={revision} running={app.running}
           notify={notify} restart={() => act(app, "restart")}/>
       </Suspense>
       {!app.tray && app.program && <FoldSwitch id={id} busy={busy} running={app.running}/>}

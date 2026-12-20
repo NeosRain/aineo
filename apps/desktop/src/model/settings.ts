@@ -54,3 +54,9 @@ export function sections(view: {
 export function validBackupKeep(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= 100;
 }
+
+export type Takeover = { id: string; key: string; message: string };
+export function takeoverMessage(error: unknown) {
+  if (error && typeof error === "object" && "kind" in error && error.kind === "NeedsTakeover"
+    && "message" in error && typeof error.message === "string") return error.message;
+}

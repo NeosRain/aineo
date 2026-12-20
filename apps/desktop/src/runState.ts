@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 let pending: Promise<unknown> = Promise.resolve();
 
 type Command = "list" | "detail" | "launch" | "stop" | "set_setting" |
-  "write_config" | "restore_backup" | "set_toggle";
+  "write_config" | "restore_backup" | "set_toggle" | "takeover";
 
 export function runState<T>(command: Command, id?: string, args?: Record<string, unknown>) {
   const execute = () => invoke<T>(command, { ...args, id });

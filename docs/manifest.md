@@ -135,3 +135,19 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 旧清单无需迁移。根目录的 `settings.toml` 可用 `categories = ["AI", "硬件", "系统工具", "媒体", "开发", "其他"]` 指定顺序，这是默认名单。用 `aineo categories` 查看，追加 `--add 名称`、`--rename 旧名 新名` 或 `--remove 名称` 编辑。改名同步修改清单，删除清空对应软件的主分类。
 
 用 `aineo category hotkeyhint 系统工具` 指定名单中的主分类，用 `aineo category hotkeyhint --clear` 清空。用 `aineo tag hotkeyhint --add 输入 --remove 键盘` 修改标签。更新软件保留用户选择。
+
+## 开关的开机自启来源
+
+已有的 `autostart = { schtask = "任务名" }` 和 `autostart = { run_key = "名称" }` 仍然有效。接管自启后，软件 `demo` 的开关示例如下。
+
+```toml
+[[toggle]]
+id = "enabled"
+label = "启用"
+controls = ["process", "autostart"]
+autostart = { aineo = "demo" }
+```
+
+`aineo` 的值必须等于当前软件 ID。请通过桌面或 `aineo toggle demo enabled --takeover` 接管，手改清单不会创建任务和备份。任务 `\aineo\demo` 调用根目录的 `aineo.exe autostart demo`，是否启动由 `apps/demo/autostart.json` 中的 `enabled` 决定。请保留该文件，里面还保存着还原所需的原任务 XML。迁移生成的 `schtask` 仍可指向同名任务，有接管记录时同样通过 `enabled` 控制。
+
+最高权限任务会让 aineo 和软件以管理员权限运行。不要将根目录或入口程序放在多人共用的可写目录。

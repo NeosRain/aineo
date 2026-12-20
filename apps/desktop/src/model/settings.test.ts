@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  displayValue, parseValue, sections, shouldRestart, toggleState, validBackupKeep,
+  takeoverMessage, displayValue, parseValue, sections, shouldRestart, toggleState, validBackupKeep,
 } from "./settings";
 
 it("开关状态映射", () => {
@@ -48,4 +48,10 @@ it("备份份数校验", () => {
   // 场景：修改份数时只允许提交 1 到 100 的整数
   for (const n of [1, 10, 100]) expect(validBackupKeep(n)).toBe(true);
   for (const n of [0, -1, 2.5, 101, NaN]) expect(validBackupKeep(n)).toBe(false);
+});
+
+it("需要接管时显示按钮", () => {
+  // 场景：只在 NeedsTakeover 时显示接管说明和按钮（issue #008）
+  expect(takeoverMessage({ kind: "NeedsTakeover", message: "接管自启" })).toBe("接管自启");
+  expect(takeoverMessage("普通错误")).toBeUndefined();
 });

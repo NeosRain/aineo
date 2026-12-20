@@ -213,9 +213,16 @@ fn execute(app: &AppHandle, id: &str, cmd: Command) -> Result<(), String> {
             show(app)?;
             return app.emit("tray-detail", id).map_err(|e| e.to_string());
         }
-        Command::Toggle(key, on) => {
-            api::set_toggle(&home, id, &key, on)?;
-        }
+        Command::Toggle(key, on) => match api::set_toggle(&home, id, &key, on) {
+            Err(e @ registry::Error::NeedsTakeover) => {
+                show(app)?;
+                return app
+                    .emit("tray-takeover", (id, key, e.to_string()))
+                    .map_err(|e| e.to_string());
+            }
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => {}
+        },
         Command::Setting(key, value) => {
             api::set_setting(&home, id, &key, value)?;
         }
