@@ -12,6 +12,7 @@ import {
   Add20Regular, Bot20Regular, CompassNorthwest20Regular,
   Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
+import { decide, type Link } from "./model/link";
 import { Discover } from "./Discover";
 import { ActivityPage } from "./Activity";
 import { ApiConnections } from "./ApiConnections";
@@ -193,6 +194,11 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [revision, refresh] = useState(0);
   const [takeover, setTakeover] = useState<Takeover>();
   const [toast, notify] = useState("");
+  const [installLink, setInstallLink] = useState<Link>();
+
+  useEffect(() => {
+    if (page !== "discover") setInstallLink(undefined);
+  }, [page]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -203,7 +209,29 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
       select(id);
       refresh(n => n + 1);
     }
+    let active = true;
+    async function handle(link: Link) {
+      if (link.kind === "install") {
+        setInstallLink(link);
+        setPage("discover");
+        return;
+      }
+      const registered = link.kind === "open" ? (await runState<ListView>("list")).apps.map(app => app.id) : [];
+      if (!active) return;
+      const result = decide(link, undefined, registered);
+      if (result.kind === "detail") showDetail(result.id);
+      if (result.kind === "message") notify(result.text);
+    }
+    const links = listen<Link>("link", e => {
+      if (active) handle(e.payload).catch(e => notify(String(e)));
+    });
+    links.then(async () => {
+      if (!active) return;
+      const pending = await invoke<Link[]>("take_pending_link");
+      for (const link of pending) if (active) await handle(link);
+    }).catch(e => notify(String(e)));
     const subscriptions = [
+      links,
       listen<string>("tray-error", e => notify(e.payload)),
       listen("tray-changed", () => refresh(n => n + 1)),
       listen<string>("tray-detail", e => showDetail(e.payload)),
@@ -215,6 +243,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     ];
     for (const subscription of subscriptions) subscription.catch(e => notify(String(e)));
     return () => {
+      active = false;
       for (const subscription of subscriptions) {
         subscription.then(unlisten => unlisten()).catch(e => console.error(e));
       }
@@ -302,7 +331,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
         <ActivityPage key={activityApp} initialApp={activityApp} apps={view?.apps ?? []}
           open={id => { setQuery(""); select(id); setPage("library"); }}/>
         </> : page === "discover" ?
-        <Discover open={(id, message) => {
+        <Discover link={installLink} consumed={() => setInstallLink(undefined)} notify={notify} open={(id, message) => {
           setQuery("");
           setView(undefined);
           select(id);

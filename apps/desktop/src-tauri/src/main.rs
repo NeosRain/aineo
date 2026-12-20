@@ -14,8 +14,30 @@ use aineo_core::{
     settings, toggle,
 };
 use api::SourceLocation;
+use std::sync::Mutex;
 use std::{env, path::PathBuf};
-use tauri::State;
+use tauri::{Emitter, Manager, State};
+
+type PendingLinks = Mutex<Option<Vec<serde_json::Value>>>;
+
+fn incoming(args: impl Iterator<Item = String>) -> Option<serde_json::Value> {
+    args.into_iter()
+        .find(|s| s.starts_with("aineo:"))
+        .map(|s| match aineo_core::link::parse(&s) {
+            Ok(link) => serde_json::json!(link),
+            Err(_) => serde_json::json!({"kind":"invalid"}),
+        })
+}
+
+// 前端先订阅 link 再取走队列，之后的链接才走事件。
+#[tauri::command]
+fn take_pending_link(links: State<'_, PendingLinks>) -> Result<Vec<serde_json::Value>, String> {
+    Ok(links
+        .lock()
+        .map_err(|_| "读取待处理的 aineo 链接失败")?
+        .take()
+        .unwrap_or_default())
+}
 
 #[tauri::command]
 fn home_dir(home: State<'_, Home>) -> PathBuf {
@@ -428,7 +450,13 @@ fn main() {
         }
         return;
     }
+    let first = incoming(
+        env::args_os()
+            .skip(1)
+            .map(|s| s.to_string_lossy().into_owned()),
+    );
     tauri::Builder::default()
+        .manage(PendingLinks::new(Some(first.into_iter().collect())))
         // 单实例插件必须最先注册，避免第二个实例初始化其他插件。
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if should_show(&args)
@@ -436,12 +464,34 @@ fn main() {
             {
                 eprintln!("再次启动 aineo 时唤起主窗口失败：{e}");
             }
+            if let Some(link) = incoming(args.into_iter()) {
+                let links = app.state::<PendingLinks>();
+                match links.lock() {
+                    Ok(mut state) => {
+                        if let Some(queue) = state.as_mut() {
+                            queue.push(link);
+                            return;
+                        }
+                    }
+                    Err(e) => eprintln!("缓存 aineo 链接失败：{e}"),
+                }
+                if let Err(e) = app.emit("link", link) {
+                    eprintln!("发送 aineo 链接失败：{e}");
+                }
+            }
         }))
         .manage(home)
-        .setup(tray::setup)
+        .setup(move |app| {
+            #[cfg(windows)]
+            if let Err(e) = aineo_core::setup::ensure_protocol(&exe) {
+                eprintln!("登记 aineo 链接失败：{e}");
+            }
+            tray::setup(app)
+        })
         .on_window_event(tray::window_event)
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            take_pending_link,
             home_dir,
             activity_page,
             catalog_list,

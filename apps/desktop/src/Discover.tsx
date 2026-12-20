@@ -4,11 +4,17 @@ import { Spinner } from "@fluentui/react-components";
 import { ArrowClockwise16Regular, CompassNorthwest20Regular, Search16Regular } from "@fluentui/react-icons";
 import { Icon } from "./Detail";
 import { filterCatalog, statusLabel, type CatalogApp, type Listing } from "./model/catalog";
+import { decide, type Link } from "./model/link";
 import { t } from "./i18n";
 
-type Props = { open: (id: string, message: string) => void };
+type Props = {
+  open: (id: string, message: string) => void;
+  link?: Link;
+  consumed: () => void;
+  notify: (message: string) => void;
+};
 
-export function Discover({ open }: Props) {
+export function Discover({ open, link, consumed, notify }: Props) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [revision, refresh] = useState(0);
@@ -55,6 +61,19 @@ export function Discover({ open }: Props) {
     void load();
     return () => { active = false; };
   }, [revision]);
+
+  const [installed, setInstalled] = useState("");
+  useEffect(() => {
+    if (!link || !listing || loading || error || selected || installed) return;
+    const result = decide(link, listing, []);
+    consumed();
+    if (result.kind === "message") notify(result.text);
+    if (result.kind === "installed") setInstalled(result.id);
+    if (result.kind === "confirm") {
+      setOperationError("");
+      select(result.app);
+    }
+  }, [link, listing, loading, error, selected, installed, consumed, notify]);
 
   async function apply(app: CatalogApp) {
     setBusy(true);
@@ -116,6 +135,14 @@ export function Discover({ open }: Props) {
         </article>)}
       </div>
     </>}
+    {installed && <dialog ref={el => { if (el && !el.open) el.showModal(); }}
+      aria-labelledby="installed-title" onCancel={() => setInstalled("")}>
+      <h2 id="installed-title">{t("alreadyInstalled")} · {installed}</h2>
+      <footer>
+        <button onClick={() => setInstalled("")}>{t("cancel")}</button>
+        <button className="primary" onClick={() => open(installed, "")}>{t("open")}</button>
+      </footer>
+    </dialog>}
     {selected && <dialog ref={el => { if (el && !el.open) el.showModal(); }}
       aria-labelledby="catalog-title" onCancel={e => { e.preventDefault(); if (!busy) select(undefined); }}>
       <h2 id="catalog-title">{t(updating ? "update" : "confirmInstall")} · {selected.name}</h2>
