@@ -279,6 +279,8 @@ pub(crate) fn tracked_outcome<T>(
 /// 操作名的中文说法，与桌面端「动态」页一致；未知名原样返回。
 pub fn action_name(action: &str) -> &str {
     match action {
+        "apply_profile" => "套用方案",
+        "undo_profile" => "撤回方案",
         "set_toggle" => "切换开关",
         "set_setting" => "修改设置",
         "run_action" => "执行操作",

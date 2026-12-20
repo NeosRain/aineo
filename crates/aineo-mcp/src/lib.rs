@@ -2,10 +2,10 @@
 
 use aineo_core::install::{self, InstallOptions, UpdateOutcome};
 use aineo_core::{
-    action, activity, api, backup, guide,
+    action, activity, api, backup, catalog, guide,
     home::Home,
     launch::{self, Launched, Mode, RunState},
-    logs, migrate, registry, scaffold, settings, toggle,
+    logs, migrate, profile, registry, scaffold, settings, toggle,
 };
 use rmcp::{
     Peer, RoleServer, ServerHandler, ServiceExt,
@@ -116,6 +116,27 @@ struct Recent {
     failed_only: bool,
     /// 返回条数，默认 50。
     limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ProfileInput {
+    id: String,
+    /// 本地方案的 TOML 原文，和 catalog_file 二选一。
+    profile_text: Option<String>,
+    /// list_profiles 返回的 file。
+    catalog_file: Option<String>,
+}
+impl ProfileInput {
+    fn load(&self, home: &Home) -> Result<profile::Profile, registry::Error> {
+        match (&self.profile_text, &self.catalog_file) {
+            (Some(text), None) => profile::parse(text),
+            (None, Some(file)) => catalog::profile(home, &self.id, file),
+            _ => Err(registry::Error::Invalid {
+                path: home.apps_dir().join(&self.id),
+                reason: "请在 profile_text 和 catalog_file 中任选一个".into(),
+            }),
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -401,6 +422,48 @@ impl Server {
     async fn get_settings(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
         self.read(move |home| Ok(json!(settings::describe(home, &a.id)?)))
             .await
+    }
+    #[tool(
+        description = "列出软件目录中的推荐方案",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_profiles(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
+        self.read(move |home| Ok(json!(catalog::profiles(home, &a.id)?)))
+            .await
+    }
+    #[tool(
+        description = "逐项对比方案，列出改动和跳过原因",
+        annotations(read_only_hint = true)
+    )]
+    async fn preview_profile(
+        &self,
+        Parameters(a): Parameters<ProfileInput>,
+    ) -> Result<String, String> {
+        self.read(move |home| Ok(json!(profile::preview(home, &a.id, &a.load(home)?)?)))
+            .await
+    }
+    #[tool(description = "请先用 preview_profile 对比并确认。按文件备份并套用方案，可撤回最近一次")]
+    async fn apply_profile(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<ProfileInput>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            Ok(json!(profile::apply(home, &a.id, &a.load(home)?)?))
+        })
+        .await
+    }
+    #[tool(description = "撤回该软件最近一次套用的配置方案")]
+    async fn undo_profile(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<AppId>,
+    ) -> Result<String, String> {
+        self.change(peer, move |home| {
+            profile::undo(home, &a.id)?;
+            Ok(json!({"ok":true}))
+        })
+        .await
     }
     #[tool(
         description = "按 get_settings 的类型和选项传入 JSON 值，自动备份。needs_restart 为真时提示用户重启"

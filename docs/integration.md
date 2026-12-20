@@ -14,6 +14,14 @@
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
+## 配置方案
+
+用稳定的设置项 ID 分享配置。数字项可用 `min`、`max` 声明套用时的闭区间。只有 `controls = ["setting"]` 的配置型开关可以分享。只将适合公开的值声明为设置项，勿把凭据或 API 连接映射为设置项。导出只选有值的标量和配置型开关，不读取凭据管理器或 API 连接。分享前检查文本是否含个人信息。
+
+用 `aineo profile export <id> -o my.aineo-profile` 生成 TOML。预览按项返回 `change`、`same` 或 `skip`。未知 ID、类型错误、非法选项及越界值跳过并说明原因。开关与对应设置项冲突时以合法设置项为准。同一文件的改动共用一份备份。
+
+MCP 用 `list_profiles(id)` 查看推荐方案。调用 `preview_profile` 时传入 `id`，再从 `profile_text`（TOML 原文）与 `catalog_file`（列表中的完整 `file`）选一个。核对目标和改动，确认后用相同参数调用 `apply_profile`。若 `needs_restart` 为真，提醒用户重启软件。用 `undo_profile(id)` 撤回最近一次套用。套用和撤回的动态都带客户端名。
+
 ## 托盘托管
 
 清单写 `tray = true`，程序检测到环境变量 `AINEO_TRAY=1` 就不建托盘图标；托盘里要的功能用 `[[toggle]]`、`[[setting]]`、`[[action]]` 声明。

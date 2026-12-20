@@ -107,6 +107,7 @@ fn scenario(run: impl FnOnce(&Home, &Path)) {
                         fs::write(dir.join("count"), count.to_string()).unwrap();
                         "index.json"
                     }
+                    "/apps/demo/profiles/a.toml" => "apps/demo/profiles/a.toml",
                     "/apps/demo/aineo.toml" => "apps/demo/aineo.toml",
                     "/repos/org/tool/releases/latest" => "release",
                     "/download" => "download",
@@ -283,5 +284,56 @@ fn 没有发布版本拒绝目录安装() {
         let error = install(home, "demo").unwrap_err().to_string();
         assert!(error.contains("org/tool 没有可校验的 Release"), "{error}");
         assert!(fs::read_dir(home.apps_dir()).unwrap().next().is_none());
+    });
+}
+
+const PROFILE: &str = "version=1\napp='demo'\nname='Demo'\ndescription=''";
+fn write_profile(dir: &Path) {
+    let p = dir.join("apps/demo/profiles");
+    fs::create_dir_all(&p).unwrap();
+    fs::write(p.join("a.toml"), PROFILE).unwrap();
+}
+#[test]
+fn 索引收录方案() {
+    // 场景：方案随索引发布，旧索引可读，拒绝错名和格式错误
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    write(dir, "demo", DEMO);
+    write_profile(dir);
+    let index = build(dir).unwrap();
+    let item = &index.apps[0].profiles[0];
+    assert_eq!(item.file, "apps/demo/profiles/a.toml");
+    assert_eq!(item.name, "Demo");
+    assert_eq!(
+        item.sha256,
+        "c5939815cddfc1196a1d38adbd9f2a0ff86a6c8f7b7b52d6d856ed4989f987a7"
+    );
+    let mut old = serde_json::to_value(index).unwrap();
+    old["apps"][0].as_object_mut().unwrap().remove("profiles");
+    assert!(
+        serde_json::from_value::<Index>(old).unwrap().apps[0]
+            .profiles
+            .is_empty()
+    );
+    for bad in [PROFILE.replace("demo", "other"), "[".into()] {
+        fs::write(dir.join("apps/demo/profiles/a.toml"), bad).unwrap();
+        assert!(build(dir).unwrap_err().to_string().contains("a.toml"));
+    }
+}
+#[test]
+fn 方案校验不符拒绝() {
+    // 场景：已收录的方案可以下载，替换字节后必须拒绝
+    scenario(|home, dir| {
+        write_profile(dir);
+        write_index(dir).unwrap();
+        let file = "apps/demo/profiles/a.toml";
+        assert_eq!(profile(home, "demo", file).unwrap().name, "Demo");
+        fs::write(dir.join(file), "bad").unwrap();
+        assert!(
+            profile(home, "demo", file)
+                .unwrap_err()
+                .to_string()
+                .contains("SHA256")
+        );
     });
 }
