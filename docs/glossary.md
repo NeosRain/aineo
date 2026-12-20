@@ -44,3 +44,9 @@
 | 目录索引 | 目录仓库根目录的 index.json，列出所有条目和清单的 sha256 | `Index` | |
 | 一行安装 | 在 PowerShell 粘贴一行命令装好或升级 aineo | `install.ps1` | |
 | aineo 链接 | 网页上 `aineo://install/<ID>`、`aineo://open/<ID>` 形式的链接，点了唤起 aineo | `link` | 协议链接、深链 |
+| 配置方案 | 一份 `.aineo-profile`（TOML）文件，记录某软件一组设置项和配置型开关的值，可分享、预览、套用 | `Profile` | 预设、模板 |
+| 配置型开关 | 只控制设置项的开关，可进配置方案 | `Control::Setting` 独占 | |
+| 推荐方案 | 软件目录里收录的配置方案 | `ProfileRef` | 官方方案 |
+| 撤回方案 | 把最近一次套用的方案改动全部还原 | `profile::undo` | 回滚 |
+| 更新检查 | 每天一次后台查软件和 aineo 有无新版本，只标记不安装 | `updates::check` | |
+| 自我更新 | aineo 退出后由后台脚本替换自身程序再重新打开 | `self_update` | 热更新 |

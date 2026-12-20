@@ -10,5 +10,7 @@
 | 待修 | 无（#001–#009 已修） | |
 | 远端仓库 | 未建（用户稍后建 `NeosRain/aineo`） | 建好后 `git remote add origin …`；打 `v*` 标签由 `.github/workflows/release.yml` 自动发 Release |
 | 软件目录 | NeosRain/aineo-catalog（HTTPS 推送；设备 ~/.ssh/config 有 BOM，SSH 推不了） | 首个条目 ripgrep，真机经目录安装成功 |
-| 一行安装 | `install.ps1` + `aineo setup` + `cargo xtask package` | 待首个 Release 后真机跑 `irm … \| iex` |
+| 一行安装 | `install.ps1` + `aineo setup` + `cargo xtask package` | v0.1.0 已发布，真机 `irm` 安装到临时目录通过 |
 | aineo 链接 | `aineo://install/<ID>`、`aineo://open/<ID>`，桌面启动时自动登记 | 待真机点链接验收 |
+| 配置方案 | `aineo profile export/preview/apply/undo/list`，桌面详情页「配置方案」，MCP 可套用（记动态、可撤回） | 待真机：桌面拖入 .aineo-profile、导出保存 |
+| 更新检查 | 每天首次打开桌面查一次，列表徽标、托盘「有 N 个更新」；`aineo outdated`；`aineo self-update` | 待下个 Release 后真机验收自我更新 |
