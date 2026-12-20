@@ -1,0 +1,31 @@
+name: Windows Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - run: pnpm --dir apps/desktop install --frozen-lockfile
+      - run: cargo xtask package
+      - name: 发布压缩包和校验文件
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem -Path work/dist/*.zip, work/dist/*.zip.sha256 -File).FullName
+          gh release create "$env:GITHUB_REF_NAME" --verify-tag --generate-notes @files

@@ -53,6 +53,9 @@ enum Catalog {
 
 #[derive(Subcommand)]
 enum Command {
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Setup,
     /// 软件目录
     #[command(subcommand)]
     Catalog(Catalog),
@@ -279,6 +282,15 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
     let exe = env::current_exe().map_err(|e| format!("无法确定 aineo 所在路径：{e}"))?;
     let home = Home::new(resolve_home(env::var_os("AINEO_HOME").as_deref(), &exe));
     match command {
+        #[cfg(windows)]
+        Command::Setup => {
+            let dir = resolve_home(None, &exe);
+            aineo_core::setup::install(&dir)?;
+            println!(
+                "已为「{}」设置开始菜单、用户 PATH 和 aineo 链接",
+                dir.display()
+            );
+        }
         Command::Catalog(action) => match action {
             Catalog::Build { dir } => {
                 catalog::write_index(&dir)?;

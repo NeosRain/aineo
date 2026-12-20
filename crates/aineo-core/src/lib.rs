@@ -13,6 +13,7 @@ pub mod home;
 pub mod id;
 pub mod install;
 pub mod launch;
+pub mod link;
 pub mod logs;
 pub mod manifest;
 pub mod migrate;
@@ -21,6 +22,8 @@ pub mod prefs;
 pub mod registry;
 pub mod scaffold;
 pub mod settings;
+#[cfg(any(windows, test))]
+pub mod setup;
 pub mod toggle;
 pub mod tray;
 

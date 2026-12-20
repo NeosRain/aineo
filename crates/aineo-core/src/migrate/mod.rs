@@ -37,7 +37,13 @@ pub fn remove_old(home: &Home, id: &str) -> Result<()> {
     remove_with(home, id, &mut Windows)
 }
 pub fn teardown(home: &Home, restore: bool) -> Result<Option<PathBuf>> {
-    teardown_with(home, restore, &mut Windows, &toggle::SystemHost)
+    let note = teardown_with(home, restore, &mut Windows, &toggle::SystemHost)?;
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(io_error(Path::new("aineo")))?;
+        crate::setup::uninstall(&crate::home::resolve_home(None, &exe))?;
+    }
+    Ok(note)
 }
 
 /// 远程调用不能弹 UAC。
@@ -530,7 +536,7 @@ fn teardown_with(
     icons: &dyn crate::tray::Host,
 ) -> Result<Option<PathBuf>> {
     crate::tray::restore_all(home, icons)?;
-    // 便携版未创建自身的安装项。偏好与软件目录必须保留，程序由用户退出后移除。
+    // 偏好与软件目录必须保留，程序由用户退出后移除。
     if !restore {
         return Ok(None);
     }

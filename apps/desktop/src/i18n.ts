@@ -1,5 +1,6 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  invalidLink:"无法识别的链接", missingCatalogApp:"软件目录里没有这个软件", notInstalled:"未安装",
   catalog:"软件目录", catalogUrl:"目录地址（HTTPS）", catalogSaved:"软件目录地址已保存",
   catalogHint:"请填写可信目录的 HTTPS 根地址，省略 index.json。",
   refreshCatalog:"刷新目录", staleCatalog:"目录可能不是最新", retry:"重试", noCatalog:"无法加载软件目录",

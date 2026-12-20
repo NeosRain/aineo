@@ -4,6 +4,16 @@
 
 **状态：早期开发中，还不能用。**
 
+## 安装（Windows x64）
+
+首次 Release 发布后，先[查看安装脚本](install.ps1)，确认信任来源后在 PowerShell 运行一行命令。
+
+```powershell
+irm https://raw.githubusercontent.com/NeosRain/aineo/main/install.ps1 | iex
+```
+
+默认装到 `%LOCALAPPDATA%\Programs\aineo`。从开始菜单打开 aineo，或新开终端运行 `aineo version`。升级前先从托盘退出，再运行同一命令。详见[指定目录、升级、卸载和权限风险](docs/install.md)。
+
 ## 想做成什么样
 
 - 所有软件统一装在 aineo 的目录里，可以单独双击打开，也可以从 aineo 里启动

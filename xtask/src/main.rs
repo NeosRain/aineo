@@ -4,11 +4,13 @@
 mod dispatch;
 mod gate;
 mod land;
+mod package;
 mod util;
 
 use std::process::ExitCode;
 
 const USAGE: &str = "用法：cargo xtask <命令>
+  package [--skip-build --from <目录>]  打包 Windows 程序和校验文件
   gate                          门禁：fmt --check、clippy -D warnings、test，回执写进 work/gates/
   worktree <ID>                 为变更开工作树 work/ch-<ID>（分支 ai/<ID>）
   dispatch <ID> [--effort low|medium|high] [--model M] [--resume]
@@ -21,6 +23,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
+        Some("package") => package::run(rest),
         Some("gate") => gate::run(),
         Some("worktree") => util::worktree_command(rest),
         Some("dispatch") => dispatch::run(rest),
