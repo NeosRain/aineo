@@ -202,6 +202,15 @@ fn register_demo(root: &Path, entry: &str) {
 }
 
 #[test]
+fn 命令行登记保留入口反斜杠() {
+    // 场景：命令行指定子目录入口，重新读取清单时程序路径保留反斜杠（issue #010）
+    let tmp = tempfile::tempdir().unwrap();
+    register_demo(tmp.path(), r"bin\x.exe");
+    let info = json_output(tmp.path(), &["info", "demo", "--json"]);
+    assert_eq!(info["run"]["program"], r"bin\x.exe");
+}
+
+#[test]
 fn 列表输出外部启动标记() {
     // 场景：登记正在运行的测试程序，列表和详情都标出外部启动（issue #004）
     let tmp = tempfile::tempdir().unwrap();

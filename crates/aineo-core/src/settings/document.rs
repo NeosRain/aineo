@@ -1,3 +1,4 @@
+use super::yaml::Yaml;
 use crate::manifest::{Kind, Setting};
 use ini::Ini;
 use serde_json::Value;
@@ -7,6 +8,7 @@ pub(crate) enum Document {
     Json(Value),
     Toml(DocumentMut),
     Ini(Ini),
+    Yaml(Yaml),
 }
 
 fn text(v: &Value) -> String {
@@ -43,7 +45,7 @@ fn replace_ini(
     Err(format!("无法保留原文修改 INI 设置项「{section}.{key}」"))
 }
 
-fn number(key: &str) -> bool {
+pub(super) fn number(key: &str) -> bool {
     key.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -51,6 +53,7 @@ impl Document {
     pub fn parse(format: &str, source: Option<&str>) -> Result<Self, String> {
         let raw = source.unwrap_or_default().trim_start_matches('\u{feff}');
         match format {
+            "yaml" => Yaml::parse(source.unwrap_or_default()).map(Self::Yaml),
             "json" => serde_json::from_str(if source.is_some() { raw } else { "null" })
                 .map(Self::Json)
                 .map_err(|e| format!("JSON 格式错误：{e}")),
@@ -74,6 +77,7 @@ impl Document {
 
     pub fn get(&self, s: &Setting) -> Option<Value> {
         match self {
+            Self::Yaml(doc) => doc.get(&s.key),
             Self::Json(doc) => {
                 let mut v = doc;
                 for k in s.key.split('.') {
@@ -135,6 +139,7 @@ impl Document {
         }
         let missing = || format!("设置项「{}」的路径「{}」与配置结构不符", s.id, s.key);
         match self {
+            Self::Yaml(doc) => doc.edit(s, v),
             Self::Json(mut doc) => {
                 let mut item = &mut doc;
                 for k in s.key.split('.') {

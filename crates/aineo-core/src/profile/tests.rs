@@ -33,6 +33,23 @@ fn plan(text: &str) -> Profile {
     .unwrap()
 }
 #[test]
+fn yaml方案套用() {
+    // 场景：导出 YAML 配置方案后改动多个值，套用时恢复设置并保留未声明的值
+    let (_tmp, h, d) = app(&format!("{BOOL}{OTHER}").replace(".json", ".yml"));
+    let path = d.join("config/data.yml");
+    fs::write(&path, "visible: true\nsize: 2\nmode: auto\n").unwrap();
+    let profile = parse(&export(&h, "demo", "测试", "", None).unwrap()).unwrap();
+    assert_eq!(profile.settings["size"], 2);
+    assert_eq!(profile.toggles["show"], true);
+    fs::write(&path, "visible: false\nsize: 10\nmode: auto\nextra: ''\n").unwrap();
+    apply(&h, "demo", &profile).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "visible: true\nsize: 2\nmode: auto\nextra: ''\n"
+    );
+}
+
+#[test]
 fn 导出全部设置项() {
     // 场景：声明 API 和设置项时，只导出设置值和配置型开关，不携带连接或凭据
     let (_tmp, h, _) = sample("[api]\nkey_env='DEMO_KEY'\n");

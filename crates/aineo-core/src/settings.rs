@@ -1,5 +1,6 @@
 //! 读取软件自己的配置。所有写入共用锁、备份和原子替换。
 mod document;
+mod yaml;
 use crate::{
     activity,
     backup::{self, Backup},
@@ -302,6 +303,219 @@ mod tests {
     use super::*;
     use crate::fixtures::*;
     use serde_json::json;
+
+    #[test]
+    fn 读取yaml各类标量() {
+        // 场景：读取嵌套映射与序列，区分数字、布尔值、引号字符串、空值和普通文本
+        let mut extra = RAW.replace(".json", ".yaml");
+        for (i, key) in [
+            "enabled",
+            "items.0.n",
+            "items.1.n",
+            "q",
+            "name",
+            "empty",
+            "nil",
+            "none",
+            "time",
+            "quoted",
+            "off",
+        ]
+        .iter()
+        .enumerate()
+        {
+            extra.push_str(&format!(
+                "[[setting]]\nid='s{i}'\nconfig='data'\nlabel='测试'\ntype='text'\nkey='{key}'\n"
+            ));
+        }
+        let (_tmp, h, d) = app(&extra);
+        fs::write(d.join("config/data.yaml"), "enabled: true\nitems:\n  - n: -2\n  - n: 2.5\nq: 'true'\nname: 早晨\nempty: \nnil: ~\nnone: null\ntime: 1.00:00:00\nquoted: \"123\"\noff: false\n").unwrap();
+        let view = describe(&h, "demo").unwrap();
+        let c = &view.configs[0];
+        assert_eq!(c.error, None);
+        let values: Vec<_> = c.settings.iter().map(|s| &s.value).collect();
+        assert_eq!(
+            json!(values),
+            json!([
+                true,
+                -2,
+                2.5,
+                "true",
+                "早晨",
+                null,
+                null,
+                null,
+                "1.00:00:00",
+                "123",
+                false
+            ])
+        );
+    }
+
+    #[test]
+    fn 改yaml只动目标值() {
+        // 场景：带 BOM、中文和 CRLF 的配置修改布尔值，连行尾注释和其他值的写法都不变
+        let (_tmp, h, d) = app(&BOOL.replace(".json", ".yaml"));
+        let path = d.join("config/data.yaml");
+        let before = "\u{feff}名称: 日夜\r\nSunrise: 2026-04-09T07:00:00.0000000\r\nPollingCooldownTimeSpan: 1.00:00:00\r\nother: false\r\n";
+        let after = "  # 显示\r\nDarkThemePath: \r\nLightHex: ''\r\nApplyFlags: []\r\n";
+        fs::write(&path, format!("{before}visible: false{after}")).unwrap();
+        set(&h, "demo", "visible", json!(true)).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            format!("{before}visible: true{after}").as_bytes()
+        );
+    }
+
+    #[test]
+    fn yaml字符串必要时加引号() {
+        // 场景：从空值开始连续写入易混淆或含特殊字符的文本，双引号转义后读回原字符串
+        let extra = format!("{RAW}{NUM}")
+            .replace(".json", ".yaml")
+            .replace("number", "text");
+        let (_tmp, h, d) = app(&extra);
+        fs::write(d.join("config/data.yaml"), "items:\n  - n: \nnext: 保留\n").unwrap();
+        for (value, expected) in [
+            ("true", "\"true\""),
+            ("123", "\"123\""),
+            ("", "\"\""),
+            ("a: b # c", "\"a: b # c\""),
+            ("a\"b\nc\\", r#""a\"b\nc\\""#),
+            ("NULL", "\"NULL\""),
+            ("~", "\"~\""),
+            ("0x10", "\"0x10\""),
+            (".inf", "\".inf\""),
+            ("1e3", "\"1e3\""),
+            (" 前后 ", "\" 前后 \""),
+            ("1e999", "\"1e999\""),
+            ("0x10000000000000000", "\"0x10000000000000000\""),
+            ("\u{7f}", r#""\u007f""#),
+        ] {
+            set(&h, "demo", "num", json!(value)).unwrap();
+            let raw = read_raw(&h, "demo", "data").unwrap();
+            assert_eq!(raw, format!("items:\n  - n: {expected}\nnext: 保留\n"));
+            assert_eq!(
+                describe(&h, "demo").unwrap().configs[0].settings[0].value,
+                value
+            );
+        }
+    }
+
+    #[test]
+    fn yaml引号后注释不变() {
+        // 场景：引号中的井号和行尾注释都含引号，只替换字符串本身
+        let extra = format!("{RAW}{NUM}")
+            .replace(".json", ".yaml")
+            .replace("number", "text");
+        let (_tmp, h, d) = app(&extra);
+        fs::write(
+            d.join("config/data.yaml"),
+            "items:\n  - n: 'a'' # b'  # '保留'\n",
+        )
+        .unwrap();
+        set(&h, "demo", "num", json!("新值")).unwrap();
+        assert_eq!(
+            read_raw(&h, "demo", "data").unwrap(),
+            "items:\n  - n: 新值  # '保留'\n"
+        );
+    }
+
+    #[test]
+    fn yaml空值和多行标量保留相邻内容() {
+        // 场景：空值、块标量和行内序列更改数字，保留注释、相邻缩进与无关别名
+        let (_tmp, h, d) = app(&format!("{RAW}{NUM}").replace(".json", ".yaml"));
+        let path = d.join("config/data.yaml");
+        for (raw, expected) in [
+            ("items:\n  - n:", "items:\n  - n: 3"),
+            ("items:\n  - n: # 原注释\n", "items:\n  - n: 3 # 原注释\n"),
+            (
+                "items:\n  - n: >-  # 原注释\n      abc\n",
+                "items:\n  - n: 3  # 原注释\n",
+            ),
+            (
+                "items:\n  - n: |\n      abc\n    other: 2\n",
+                "items:\n  - n: 3\n    other: 2\n",
+            ),
+            (
+                "x: &a 2\nitems: [{n: 1, y: *a}]",
+                "x: &a 2\nitems: [{n: 3, y: *a}]",
+            ),
+        ] {
+            fs::write(&path, raw).unwrap();
+            set(&h, "demo", "num", json!(3)).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn yaml下拉项() {
+        // 场景：更换下拉项，普通字符串按原样写出并能读回
+        let extra = INI
+            .replace("ui.ini", "ui.yaml")
+            .replace("connection.mode", "Mode")
+            .replace("wired", "Switch")
+            .replace("wifi", "AlwaysDark");
+        let (_tmp, h, d) = app(&extra);
+        fs::write(d.join("config/ui.yaml"), "Mode: Switch\n").unwrap();
+        set(&h, "demo", "mode", json!("AlwaysDark")).unwrap();
+        assert_eq!(read_raw(&h, "demo", "ui").unwrap(), "Mode: AlwaysDark\n");
+        assert_eq!(
+            describe(&h, "demo").unwrap().configs[0].settings[0].value,
+            "AlwaysDark"
+        );
+    }
+
+    #[test]
+    fn yaml结构不符拒绝写入() {
+        // 场景：缺键、跨标量、集合、多文档或锚点别名关联的路径不能修改，原文件不变
+        let (_tmp, h, d) = app(&format!("{RAW}{NUM}").replace(".json", ".yaml"));
+        let path = d.join("config/data.yaml");
+        for raw in [
+            "items: [{}]",
+            "items: [1]",
+            "items: [{n: {}}]",
+            "items: [{n: []}]",
+            "items: [{n: 1}]\n---\nx: 2",
+            "items: [{n: &a 1}]\nx: *a",
+            "x: &a 1\nitems: [{n: *a}]",
+            "items: [&a {n: 1}]\nx: *a",
+        ] {
+            fs::write(&path, raw).unwrap();
+            let err = set(&h, "demo", "num", json!(3)).unwrap_err().to_string();
+            assert!(
+                err.contains("与配置结构不符") || err.contains("无法保留原文修改 YAML 设置项"),
+                "{err}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        }
+        assert!(backup::list(&h, "demo", "data").unwrap().is_empty());
+    }
+
+    #[test]
+    fn yaml写入有备份() {
+        // 场景：修改 YAML 后按备份名还原，原文逐字节恢复
+        let (_tmp, h, d) = app(&BOOL.replace(".json", ".yaml"));
+        let raw = "visible: false\r\n";
+        fs::write(d.join("config/data.yaml"), raw).unwrap();
+        let copy = set(&h, "demo", "visible", json!(true))
+            .unwrap()
+            .backup
+            .unwrap();
+        backup::restore(&h, "demo", "data", &copy.name).unwrap();
+        assert_eq!(read_raw(&h, "demo", "data").unwrap(), raw);
+    }
+
+    #[test]
+    fn yaml原文写入校验() {
+        // 场景：只声明 YAML 配置文件，拒绝写入语法错误的原文且保留原文件
+        let (_tmp, h, _) = app(&RAW.replace(".json", ".yaml"));
+        write_raw(&h, "demo", "data", "x: 1\n").unwrap();
+        let err = write_raw(&h, "demo", "data", "x: [1,\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("YAML") && err.contains("data.yaml"), "{err}");
+        assert_eq!(read_raw(&h, "demo", "data").unwrap(), "x: 1\n");
+    }
     const INI: &str = r#"
 [[config]]
 id="ui"

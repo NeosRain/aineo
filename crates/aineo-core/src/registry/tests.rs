@@ -138,6 +138,34 @@ fn 原文件夹正是apps时拒绝写回() {
 }
 
 #[test]
+fn 入口保留反斜杠() {
+    // 场景：登记相对路径或带空格的绝对路径，保留反斜杠并分离参数（issue #010）
+    for (entry, program, args) in [
+        (r"bin\snow_shot.exe", r"bin\snow_shot.exe", vec![]),
+        (
+            r#""C:\Program Files\x\a.exe" --flag"#,
+            r"C:\Program Files\x\a.exe",
+            vec!["--flag"],
+        ),
+        (r"bin\O'Brien.exe 'a b'", r"bin\O'Brien.exe", vec!["a b"]),
+        (
+            r#""bin\O'Brien.exe" "a b""#,
+            r"bin\O'Brien.exe",
+            vec!["a b"],
+        ),
+    ] {
+        let (_tmp, home, src) = setup();
+        let options = RegisterOptions {
+            entry: Some(entry.into()),
+            ..Default::default()
+        };
+        let run = register(&home, &src, options).unwrap().manifest.run;
+        assert_eq!(run.program, program);
+        assert_eq!(run.args, args);
+    }
+}
+
+#[test]
 fn 空程序和引号不完整的入口不能登记() {
     // 场景：显式入口无效时，提示修正命令且不回退到自动发现
     let (_tmp, home, src) = setup();
