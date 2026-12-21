@@ -289,8 +289,13 @@ impl Manifest {
                     .and_then(|x| x.to_str())
                     .unwrap_or_default()
                     .to_ascii_lowercase();
+                if c.format == "yml" {
+                    c.format = "yaml".into();
+                }
             }
-            if c.path.trim().is_empty() || !matches!(c.format.as_str(), "ini" | "json" | "toml") {
+            if c.path.trim().is_empty()
+                || !matches!(c.format.as_str(), "ini" | "json" | "toml" | "yaml")
+            {
                 return Err(format!("配置文件「{}」的路径或格式无效", c.id));
             }
         }
@@ -350,6 +355,29 @@ impl Manifest {
 mod tests {
     use super::*;
     use crate::fixtures::*;
+    #[test]
+    fn 按扩展名推断yaml() {
+        // 场景：两种 YAML 后缀都推断为 yaml，显式格式优先且错误拼写无效
+        for ext in ["yaml", "yml", "YML"] {
+            let text = format!("{BASE}{RAW}").replace(".json", &format!(".{ext}"));
+            assert_eq!(
+                Manifest::parse(&text, "demo").unwrap().config[0].format,
+                "yaml"
+            );
+            assert!(
+                Manifest::parse(&format!("{text}format='yamll'"), "demo")
+                    .unwrap_err()
+                    .contains("格式无效")
+            );
+        }
+        assert_eq!(
+            Manifest::parse(&format!("{BASE}{RAW}format='yaml'"), "demo")
+                .unwrap()
+                .config[0]
+                .format,
+            "yaml"
+        );
+    }
     #[test]
     fn 分类与主页字段() {
         // 场景：解析并输出主分类和主页，拒绝非 HTTP(S) 网址

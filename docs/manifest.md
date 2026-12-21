@@ -129,9 +129,28 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 | `run.cwd` | 工作目录，使用绝对路径或相对于软件文件夹的路径。 |
 | `source.kind` | 支持 `local`、`copy`、`github-release` 和 `git`。各来源字段见上例。 |
 
-指定 `--entry` 时按 shell-words 引号规则拆分程序和参数。例如 `npm run dev` 对应 `program = "npm"` 和 `args = ["run", "dev"]`。未指定时只查找顶层的 exe 文件，必须恰好有一个。登记不会启动程序。
+指定 `--entry` 时按 Windows 命令行规则拆分程序和参数。路径中的反斜杠会保留，带空格的路径用双引号包住。例如在 PowerShell 中写 `--entry '"C:\Program Files\x\a.exe" --flag'`，清单中得到 `program = 'C:\Program Files\x\a.exe'` 和 `args = ["--flag"]`。未指定时只查找顶层的 exe 文件，必须恰好有一个。登记不会启动程序。
 
 原有 `local` 和 `copy` 清单无需迁移。旧草案的单字段 `entry` 应拆为 `[run]` 下的三个字段。扫描时跳过安装暂存目录 `.staging-<id>`，遇到无效清单时仍列出文件夹名和原因，其他软件正常显示。
+
+## 配置文件和设置项
+
+`[[config]]` 的 `format` 支持 `json`、`toml`、`ini`、`yaml`。省略时按 `path` 的扩展名推断，`.yaml` 和 `.yml` 都对应 `yaml`。例如要修改 `config/ui.yml` 中第一项的显示状态，可以声明以下设置项。
+
+```toml
+[[config]]
+id = "ui"
+path = "config/ui.yml"
+
+[[setting]]
+id = "visible"
+config = "ui"
+key = "items.0.visible"
+type = "bool"
+label = "显示第一项"
+```
+
+YAML 仅支持单文档。点分路径中的数字从 0 开始索引序列。设置项只能修改已有标量，保留文件中的其他字节，不新增键、不改集合，也不改别名或锚点关联的值。用 `aineo config` 写入整份原文时会先校验语法。
 
 ## 管理主分类和标签
 

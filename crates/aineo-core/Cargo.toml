@@ -21,7 +21,6 @@ saphyr-parser = "0.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
-shell-words = "1.1.1"
 sysinfo = "0.40.5"
 thiserror = "2.0.21"
 toml = "1.2.3"

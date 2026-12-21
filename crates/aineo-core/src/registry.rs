@@ -260,9 +260,33 @@ pub(crate) fn resolve_entry(src: &Path, entry: Option<&str>) -> Result<(String, 
     let Some(command) = entry else {
         return Ok((detect_program(src)?, Vec::new()));
     };
-    let mut words = shell_words::split(command)
-        .map_err(|e| invalid(src, format!("无法解析 --entry，请检查引号：{e}")))?
-        .into_iter();
+    let command = command.trim();
+    // 兼容旧入口 python 'my script.py'。双引号命令和路径内部的撇号原样交给 winsplit。
+    let mut input = command.to_owned();
+    if !command.contains('"') {
+        for (pos, _) in command.match_indices('\'') {
+            if pos == 0
+                || command[..pos].ends_with(char::is_whitespace)
+                || pos + 1 == command.len()
+                || command[pos + 1..].starts_with(char::is_whitespace)
+            {
+                input.replace_range(pos..pos + 1, "\"");
+            }
+        }
+    }
+    // winsplit 会跳过空参数，并接受未闭合的引号。额外的末尾参数应当独立成词。
+    if input
+        .strip_prefix("\"\"")
+        .is_some_and(|s| s.starts_with(char::is_whitespace))
+    {
+        return Err(invalid(src, "--entry 必须包含程序名"));
+    }
+    input.push_str(" .");
+    let mut words = winsplit::split(&input);
+    if words.pop().as_deref() != Some(".") {
+        return Err(invalid(src, "无法解析 --entry，请检查引号"));
+    }
+    let mut words = words.into_iter();
     let program = words
         .next()
         .filter(|s| !s.trim().is_empty())
