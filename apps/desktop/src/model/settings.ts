@@ -11,7 +11,8 @@ export function toggleState(state: Toggle["state"]) {
 type Kind = "bool" | "number" | "select" | "text";
 export type Value = boolean | number | string;
 type Choice = { value: Value; label: string };
-export type Setting = Item & { kind: Kind; options: Choice[]; value: Value | null };
+type Bounds = { min: number | null; max: number | null };
+export type Setting = Item & Bounds & { kind: Kind; options: Choice[]; value: Value | null };
 export type Config = {
   id: string; path: string; exists: boolean; error: string | null; settings: Setting[];
 };
@@ -23,7 +24,9 @@ export function displayValue(kind: Kind, value: Value | null, options: Choice[] 
   return String(value ?? "");
 }
 
-export function parseValue(kind: Kind, input: string | boolean, options: Choice[] = []) {
+export function parseValue(
+  kind: Kind, input: string | boolean, options: Choice[] = [], { min, max }: Partial<Bounds> = {},
+) {
   if (kind === "bool") return typeof input === "boolean" ? input : undefined;
   if (typeof input !== "string") return undefined;
   if (kind === "text") return input;
@@ -31,6 +34,7 @@ export function parseValue(kind: Kind, input: string | boolean, options: Choice[
   if (kind === "select") return options.find((_, i) => String(i) === input)?.value;
   const text = input.trim();
   const value = Number(text);
+  if ((min != null && value < min) || (max != null && value > max)) return undefined;
   return text && !/^0[xbo]/i.test(text) && Number.isFinite(value) ? value : undefined;
 }
 

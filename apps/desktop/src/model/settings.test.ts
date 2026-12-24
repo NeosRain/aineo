@@ -30,6 +30,18 @@ it("设置项值的显示与解析", () => {
   expect(parseValue("select", "2", options)).toBeUndefined();
 });
 
+it("数字超出范围视为无效", () => {
+  // 场景：数字输入超出上下限时无效，边界可用，省略范围时不限（issue #011）
+  const bounds = { min: 0, max: 240 };
+  expect(parseValue("number", "999", [], bounds)).toBeUndefined();
+  expect(parseValue("number", "-1", [], bounds)).toBeUndefined();
+  expect(parseValue("number", "60", [], bounds)).toBe(60);
+  expect(parseValue("number", "0", [], bounds)).toBe(0);
+  expect(parseValue("number", "240", [], bounds)).toBe(240);
+  expect(parseValue("number", "999")).toBe(999);
+  expect(parseValue("number", "-1", [], { min: null, max: 0 })).toBe(-1);
+});
+
 it("是否询问重启", () => {
   // 场景：写入完成后只在核心库指明需要重启时询问
   expect(shouldRestart({ needs_restart: true })).toBe(true);

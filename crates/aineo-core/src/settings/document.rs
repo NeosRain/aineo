@@ -45,6 +45,60 @@ fn replace_ini(
     Err(format!("无法保留原文修改 INI 设置项「{section}.{key}」"))
 }
 
+// 只找原文插入位置。空节插在节标题后，节尾的注释和空行保持原位。
+fn ini_insert_offset(source: &str, section: &str) -> Option<usize> {
+    let mut offset = 0;
+    let mut insert = None;
+    for line in source.split_inclusive('\n') {
+        offset += line.len();
+        let line = line.trim_start_matches('\u{feff}').trim_start();
+        if let Some(header) = line.strip_prefix('[') {
+            if insert.is_some() {
+                break;
+            }
+            if header
+                .split_once(']')
+                .is_some_and(|(name, _)| name.trim() == section)
+            {
+                insert = Some(offset);
+            }
+        } else if insert.is_some() && !line.starts_with([';', '#']) && line.contains(['=', ':']) {
+            insert = Some(offset);
+        }
+    }
+    insert
+}
+
+fn insert_ini(
+    source: &str,
+    doc: &Ini,
+    section: &str,
+    key: &str,
+    raw: &str,
+) -> Result<String, String> {
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let (offset, header) = if doc.section(Some(section)).is_some() {
+        let end = ini_insert_offset(source, section)
+            .ok_or_else(|| format!("无法定位 INI 节「{section}」"))?;
+        (end, String::new())
+    } else {
+        (source.len(), format!("{newline}[{section}]{newline}"))
+    };
+    let (before, after) = source.split_at(offset);
+    let mut result = before.to_owned();
+    if !before.is_empty() && !before.ends_with('\n') {
+        result.push_str(newline);
+    }
+    result.push_str(&header);
+    result.push_str(&format!("{key}={raw}{newline}"));
+    result.push_str(after);
+    Ok(result)
+}
+
 pub(super) fn number(key: &str) -> bool {
     key.bytes().all(|b| b.is_ascii_digit())
 }
@@ -128,15 +182,6 @@ impl Document {
     }
 
     pub fn edit(self, s: &Setting, v: Value, source: Option<&str>) -> Result<String, String> {
-        let valid = match s.kind {
-            Kind::Bool => v.is_boolean(),
-            Kind::Text => v.is_string(),
-            Kind::Number => v.is_number(),
-            Kind::Select => s.options.iter().any(|o| o.value == v),
-        };
-        if !valid {
-            return Err(format!("设置项「{}」类型错误或不在可选值中", s.id));
-        }
         let missing = || format!("设置项「{}」的路径「{}」与配置结构不符", s.id, s.key);
         match self {
             Self::Yaml(doc) => doc.edit(s, v),
@@ -216,14 +261,22 @@ impl Document {
                 if raw.contains(['\n', '\r']) || raw.trim() != raw {
                     return Err("INI 值不能包含换行或首尾空白".into());
                 }
-                if let (Some(source), Some(old)) = (source, doc.get_from(Some(section), key)) {
-                    return replace_ini(source, section, key, old, &raw);
+                let candidate = if let Some(source) = source {
+                    if let Some(old) = doc.get_from(Some(section), key) {
+                        return replace_ini(source, section, key, old, &raw);
+                    }
+                    insert_ini(source, &doc, section, key, &raw)?
+                } else {
+                    doc.with_section(Some(section)).set(key, raw);
+                    let mut bytes = vec![];
+                    doc.write_to_policy(&mut bytes, ini::EscapePolicy::Nothing)
+                        .map_err(|e| format!("生成 INI 失败：{e}"))?;
+                    String::from_utf8(bytes).map_err(|e| format!("INI 编码错误：{e}"))?
+                };
+                if Self::parse("ini", Some(&candidate))?.get(s).as_ref() != Some(&v) {
+                    return Err(format!("INI 设置项「{}」回读值不一致", s.id));
                 }
-                doc.with_section(Some(section)).set(key, raw);
-                let mut bytes = vec![];
-                doc.write_to_policy(&mut bytes, ini::EscapePolicy::Nothing)
-                    .map_err(|e| format!("生成 INI 失败：{e}"))?;
-                String::from_utf8(bytes).map_err(|e| format!("INI 编码错误：{e}"))
+                Ok(candidate)
             }
         }
     }

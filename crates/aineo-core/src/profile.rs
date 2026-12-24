@@ -8,7 +8,7 @@ pub use transaction::{Applied, apply, last, undo};
 
 use crate::{
     home::Home,
-    manifest::{Control, Kind, Setting},
+    manifest::{Control, Setting},
     registry::{self, App, Result, invalid},
     settings,
 };
@@ -154,26 +154,6 @@ pub struct Row {
     pub reason: Option<String>,
 }
 
-fn problem(s: &Setting, v: &Value) -> Option<&'static str> {
-    match s.kind {
-        Kind::Bool if !v.is_boolean() => Some("应为布尔值"),
-        Kind::Text if !v.is_string() => Some("应为文本"),
-        Kind::Select if !s.options.iter().any(|o| o.value == *v) => Some("不在可选值中"),
-        Kind::Number => match v.as_f64() {
-            None => Some("应为数字"),
-            Some(n)
-                if !n.is_finite()
-                    || s.min.is_some_and(|m| n < m)
-                    || s.max.is_some_and(|m| n > m) =>
-            {
-                Some("数值越界")
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn compare(app: &App, p: &Profile) -> Result<Vec<Row>> {
     if p.version != 1 {
         return Err(invalid(&app.dir, "不支持的方案版本"));
@@ -206,7 +186,7 @@ fn compare(app: &App, p: &Profile) -> Result<Vec<Row>> {
             {
                 row.current = current[&s.id].clone();
                 row.label = label.into();
-                if let Some(reason) = problem(s, wanted) {
+                if let Some(reason) = settings::problem(s, wanted) {
                     row.reason = Some(reason.into());
                 } else if chosen.get(&s.id).is_some_and(|v| *v != wanted) {
                     row.reason = Some("与同一设置项的目标值冲突".into());

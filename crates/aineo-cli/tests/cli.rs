@@ -1,4 +1,43 @@
 #[test]
+fn 命令行写入越界被拒绝() {
+    // 场景：命令行写 999 超过清单上限，非零退出并提示数值越界（issue #011）
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id="demo"
+name="样例"
+[run]
+program="demo.exe"
+cwd="app"
+[source]
+kind="copy"
+[[config]]
+id="data"
+path="data.json"
+[[setting]]
+id="fps"
+config="data"
+label="帧率"
+type="number"
+key="fps"
+max=240
+"#,
+    )
+    .unwrap();
+    let output = aineo(tmp.path(), &["set", "demo", "fps", "999"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("数值越界"), "{error}");
+    assert!(!dir.join("data.json").exists());
+    let view = json_output(tmp.path(), &["settings", "demo", "--json"]);
+    let fps = &view["configs"][0]["settings"][0];
+    assert_eq!(fps.get("min"), Some(&Value::Null));
+    assert_eq!(fps["max"], json!(240.0));
+}
+
+#[test]
 fn 目录校验() {
     // 场景：校验损坏的目录清单时，命令失败并指出具体文件，不生成索引
     let tmp = tempfile::tempdir().unwrap();
