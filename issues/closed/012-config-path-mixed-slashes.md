@@ -6,3 +6,4 @@
 - 模块：crates/aineo-core/src/settings.rs `expand` / `config_path`
 - 根因：展开环境变量后直接拼接清单原文，Windows 上没有把 `/` 统一成 `\`
 - 关联：无
+修复：db18ebf · 测试：`settings::tests::配置路径统一反斜杠` · 版本：main

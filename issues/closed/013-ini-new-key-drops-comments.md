@@ -5,3 +5,4 @@
 - 模块：crates/aineo-core/src/settings/document.rs `Document::edit` 的 Ini 分支
 - 根因：已有键走 `replace_ini` 原文替换，缺失键回退到 `write_to_policy` 重新序列化；rust-ini 不保留注释
 - 关联：yaml-config 已采用「只改原文」思路
+修复：db18ebf · 测试：`settings::tests::ini新增键保留注释`、`ini空节和末行可新增键`、`ini新增键回读不一致拒绝写入`、`ini新增节追加到末尾` · 版本：main
