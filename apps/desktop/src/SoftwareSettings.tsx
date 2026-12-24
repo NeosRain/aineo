@@ -23,7 +23,7 @@ function SettingRow({ setting, disabled, save }: {
   const [invalid, setInvalid] = useState(false);
 
   function commit(input: string | boolean) {
-    const next = parseValue(kind, input, options);
+    const next = parseValue(kind, input, options, setting);
     setInvalid(next === undefined);
     if (next !== undefined && next !== value) save(next);
   }
@@ -35,6 +35,7 @@ function SettingRow({ setting, disabled, save }: {
         return <Switch {...props} checked={display === true} onChange={(_, data) => commit(data.checked)}/>;
       case "number":
         return <SpinButton {...props} className="setting-input" precision={10}
+          min={setting.min ?? undefined} max={setting.max ?? undefined}
           value={typeof value === "number" ? value : null} displayValue={String(display)}
           onChange={(_, data) => commit(data.displayValue ?? String(data.value))}/>;
       case "select": {

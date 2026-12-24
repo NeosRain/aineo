@@ -40,6 +40,8 @@ pub struct SettingView {
     pub label: String,
     pub help: Option<String>,
     pub kind: Kind,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
     pub options: Vec<Choice>,
     pub apply: Apply,
     pub value: Value,
@@ -72,7 +74,7 @@ pub(crate) fn expand(dir: &Path, source: &str) -> Result<String> {
     Ok(s)
 }
 pub(crate) fn config_path(app: &App, c: &ConfigFile) -> Result<PathBuf> {
-    let raw = expand(&app.dir, &c.path)?;
+    let raw = expand(&app.dir, &c.path)?.replace('/', std::path::MAIN_SEPARATOR_STR);
     let p = Path::new(&raw);
     if (!p.is_absolute()
         && (p.has_root() || matches!(p.components().next(), Some(Component::Prefix(_)))))
@@ -135,7 +137,7 @@ pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppS
     let m = &app.manifest;
     let mut configs = vec![];
     for c in &m.config {
-        let mut path = PathBuf::from(&c.path);
+        let mut path = PathBuf::from(c.path.replace('/', std::path::MAIN_SEPARATOR_STR));
         let mut exists = false;
         let result = (|| {
             path = config_path(&app, c)?;
@@ -158,6 +160,8 @@ pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppS
                 label: s.label.clone(),
                 help: s.help.clone(),
                 kind: s.kind,
+                min: s.min,
+                max: s.max,
                 options: s.options.clone(),
                 apply: s.apply.unwrap_or(c.apply),
                 value: doc.as_ref().and_then(|d| d.get(s)).unwrap_or(Value::Null),
@@ -222,6 +226,26 @@ pub fn set_with_host(
         edit(home, host, &registry::info(home, id)?, key, value)
     })
 }
+pub(crate) fn problem(s: &Setting, v: &Value) -> Option<&'static str> {
+    match s.kind {
+        Kind::Bool if !v.is_boolean() => Some("应为布尔值"),
+        Kind::Text if !v.is_string() => Some("应为文本"),
+        Kind::Select if !s.options.iter().any(|o| o.value == *v) => Some("不在可选值中"),
+        Kind::Number => match v.as_f64() {
+            None => Some("应为数字"),
+            Some(n)
+                if !n.is_finite()
+                    || s.min.is_some_and(|m| n < m)
+                    || s.max.is_some_and(|m| n > m) =>
+            {
+                Some("数值越界")
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(crate) fn edit(
     home: &Home,
     host: &dyn Host,
@@ -231,6 +255,12 @@ pub(crate) fn edit(
 ) -> Result<SetOutcome> {
     let s = setting(app, key)?;
     let c = config(app, &s.config)?;
+    if let Some(reason) = problem(s, &value) {
+        return Err(invalid(
+            &config_path(app, c)?,
+            format!("设置项「{key}」{reason}"),
+        ));
+    }
     write(
         home,
         host,
@@ -303,6 +333,135 @@ mod tests {
     use super::*;
     use crate::fixtures::*;
     use serde_json::json;
+
+    #[test]
+    fn 写入超出范围被拒绝() {
+        // 场景：数字上限为 240，写 999 被拒绝且不备份，写 240 成功（issue #011）
+        let (_tmp, h, d) = app(&format!("{RAW}{NUM}max=240\n"));
+        let path = d.join("config/data.json");
+        let original = br#"{"items":[{"n":60}]}"#;
+        fs::write(&path, original).unwrap();
+        let error = set(&h, "demo", "num", json!(999)).unwrap_err().to_string();
+        assert!(
+            error.contains("num") && error.contains("数值越界"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(backup::list(&h, "demo", "data").unwrap().is_empty());
+        set(&h, "demo", "num", json!(240)).unwrap();
+        assert_eq!(
+            describe(&h, "demo").unwrap().configs[0].settings[0].value,
+            240
+        );
+    }
+
+    #[test]
+    fn 写入类型和可选值校验() {
+        // 场景：下拉值不在选项内、布尔项写字符串或文本项写数字，提示原因并保留原文（issue #011）
+        let text = NUM.replace("number", "text");
+        let (_tmp, h, d) = app(&format!("{INI}{BOOL}{text}"));
+        let data = br#"{"visible":true,"items":[{"n":"a"}]}"#;
+        fs::write(d.join("config/ui.ini"), ORIGINAL).unwrap();
+        fs::write(d.join("config/data.json"), data).unwrap();
+        for (key, value, reason) in [
+            ("mode", json!("none"), "不在可选值中"),
+            ("visible", json!("true"), "应为布尔值"),
+            ("num", json!(1), "应为文本"),
+        ] {
+            let error = set(&h, "demo", key, value).unwrap_err().to_string();
+            assert!(error.contains(key) && error.contains(reason), "{error}");
+            assert_eq!(
+                fs::read(d.join("config/ui.ini")).unwrap(),
+                ORIGINAL.as_bytes()
+            );
+            assert_eq!(fs::read(d.join("config/data.json")).unwrap(), data);
+        }
+    }
+
+    #[test]
+    fn 设置视图带上下限() {
+        // 场景：序列化设置视图时返回数字上下限，未声明的字段显式为 null（issue #011）
+        let (_tmp, h, _) = app(&format!("{BOOL}{NUM}min=0\nmax=240\n"));
+        let view = json!(describe(&h, "demo").unwrap());
+        let settings = &view["configs"][0]["settings"];
+        assert_eq!(settings[1]["min"], json!(0.0));
+        assert_eq!(settings[1]["max"], json!(240.0));
+        assert_eq!(settings[0].get("min"), Some(&Value::Null));
+        assert_eq!(settings[0].get("max"), Some(&Value::Null));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 配置路径统一反斜杠() {
+        // 场景：Windows 展开含正斜杠的配置路径后，设置视图只使用反斜杠（issue #012）
+        let (_tmp, h, _) = app(&RAW.replace("config/data.json", "{dir}/sub/c.json"));
+        let view = describe(&h, "demo").unwrap();
+        let path = view.configs[0].path.to_str().unwrap();
+        assert!(!path.contains('/'));
+        assert!(path.ends_with(r"sub\c.json"));
+    }
+
+    #[test]
+    fn ini新增键保留注释() {
+        // 场景：已有节缺键，紧随最后一个键插入并保留注释、空行和 CRLF（issue #013）
+        let (_tmp, h, d) = app(INI);
+        let path = d.join("config/ui.ini");
+        let before = "; 开头\r\n[connection]\r\nx=1\r\n\r\nport = 42\r\n";
+        let after = "; mode=保留\r\n\r\n[other]\r\nmode=keep\r\n";
+        fs::write(&path, format!("{before}{after}")).unwrap();
+        set(&h, "demo", "mode", json!("wifi")).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            format!("{before}mode=wifi\r\n{after}").as_bytes()
+        );
+    }
+
+    #[test]
+    fn ini空节和末行可新增键() {
+        // 场景：目标节只有注释或最后一行缺换行，保留 BOM 并补齐新键所在行（issue #013）
+        let (_tmp, h, d) = app(INI);
+        for (original, expected) in [
+            (
+                "\u{feff}[connection]\n; 注释\n[other]\n",
+                "\u{feff}[connection]\nmode=wifi\n; 注释\n[other]\n",
+            ),
+            (
+                "[connection]\r\nport: 42",
+                "[connection]\r\nport: 42\r\nmode=wifi\r\n",
+            ),
+        ] {
+            fs::write(d.join("config/ui.ini"), original).unwrap();
+            set(&h, "demo", "mode", json!("wifi")).unwrap();
+            assert_eq!(read_raw(&h, "demo", "ui").unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn ini新增键回读不一致拒绝写入() {
+        // 场景：数字和文本选项写成相同原文，回读类型不符时拒绝写入且不备份（issue #013）
+        let extra = INI.replace("\"wired\"", "1").replace("\"wifi\"", "\"1\"");
+        let (_tmp, h, d) = app(&extra);
+        fs::write(d.join("config/ui.ini"), "[connection]\n").unwrap();
+        let error = set(&h, "demo", "mode", json!("1")).unwrap_err().to_string();
+        assert!(error.contains("mode"), "{error}");
+        assert_eq!(read_raw(&h, "demo", "ui").unwrap(), "[connection]\n");
+        assert!(backup::list(&h, "demo", "ui").unwrap().is_empty());
+    }
+
+    #[test]
+    fn ini新增节追加到末尾() {
+        // 场景：缺少目标节，原文有无末尾换行都保留并在空行后追加新节和键（issue #013）
+        let (_tmp, h, d) = app(INI);
+        let path = d.join("config/ui.ini");
+        for original in ["; 说明\n[other]\nx = 1", "; 说明\n[other]\nx = 1\n"] {
+            fs::write(&path, original).unwrap();
+            set(&h, "demo", "mode", json!("wifi")).unwrap();
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                "; 说明\n[other]\nx = 1\n\n[connection]\nmode=wifi\n".as_bytes()
+            );
+        }
+    }
 
     #[test]
     fn 读取yaml各类标量() {
