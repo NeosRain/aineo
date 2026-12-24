@@ -4,7 +4,7 @@
 use crate::util::{Res, change_id, flag, git, main_root, now, repo_root, run as sh, value};
 use std::process::Command;
 
-const TRAILER: &str = "\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
+const TRAILER: &str = "\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>";
 
 pub fn run(args: &[String]) -> Res {
     let id = change_id(args)?;
