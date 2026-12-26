@@ -1,3 +1,5 @@
+pub(crate) mod matching;
+
 use crate::{
     home::Home,
     manifest::Run,
@@ -314,13 +316,11 @@ pub(crate) fn external_process(app: &App, host: &dyn Host) -> Result<Option<(Pat
             return Ok(None);
         }
     }
-    let found = host.external_process(&exe).map_err(|e| {
-        invalid(
-            &exe,
-            format!("查询软件「{}」进程失败：{e}", app.manifest.id),
-        )
-    })?;
-    Ok(found.map(|(pid, started_at)| (exe, pid, started_at)))
+    let found = matching::processes(app, host, &exe, &run.args, false)?;
+    Ok(found
+        .into_iter()
+        .min_by_key(|p| (p.started_at, p.pid))
+        .map(|p| (exe, p.pid, p.started_at)))
 }
 
 pub fn stop(home: &Home, id: &str) -> Result<()> {
@@ -380,7 +380,222 @@ fn terminate(id: &str, path: &Path, process: &Process) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{fixtures::*, toggle::tests::Fake};
+    use crate::{
+        fixtures::*,
+        toggle::tests::{Fake, candidate, interpreter},
+    };
+
+    #[test]
+    fn 同一解释器跑别的脚本不算运行中() {
+        // 场景：只有别的脚本运行，查询和停止均判未运行，保留其他进程（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["main.cmd"], "");
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["other.cmd"])]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+        assert!(
+            stop_with_host(&h, &host, "demo")
+                .unwrap_err()
+                .to_string()
+                .contains("没有在运行")
+        );
+        assert_eq!(host.pids(), [1]);
+    }
+
+    #[test]
+    fn 共用解释器时只停止自己的脚本() {
+        // 场景：其他脚本和参数不同的实例更早启动，停止时只选匹配中最早的进程（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["main.cmd", "work"], "");
+        host.candidates.replace(vec![
+            candidate(1, &cwd, &["other.cmd", "work"]),
+            candidate(2, &cwd, &["main.cmd", "home"]),
+            candidate(4, &cwd, &["main.cmd", "work"]),
+            candidate(3, &cwd, &["main.cmd", "work"]),
+        ]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Running {
+                pid: 3,
+                started_at: 3,
+                external: true
+            }
+        );
+        stop_with_host(&h, &host, "demo").unwrap();
+        assert_eq!(host.pids(), [1, 2, 4]);
+    }
+
+    #[test]
+    fn 同一脚本的不同写法仍能识别() {
+        // 场景：相对路径按各自工作目录解析，脚本前的解释器选项和额外尾参不影响识别（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["./main.cmd", "work"], "");
+        let script = if cfg!(windows) {
+            r"APP\MAIN.cmd"
+        } else {
+            "app/main.cmd"
+        };
+        host.candidates.replace(vec![candidate(
+            1,
+            cwd.parent().unwrap(),
+            &["-X", "utf8", script, "work", "--extra"],
+        )]);
+        assert!(
+            try_status_with_host(&h, &host, "demo")
+                .unwrap()
+                .is_external()
+        );
+    }
+
+    #[test]
+    fn 读不到命令行时判为未运行() {
+        // 场景：没有命令行、相对脚本缺工作目录或只有进程名时均不能确认身份（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["main.cmd"], "");
+        let mut unknown = candidate(1, &cwd, &[]);
+        unknown.args = None;
+        let mut relative = candidate(2, &cwd, &["main.cmd"]);
+        relative.cwd = None;
+        let mut name_only = candidate(3, &cwd, &["main.cmd"]);
+        name_only.has_exe = false;
+        host.candidates.replace(vec![unknown, relative, name_only]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+        let mut absolute = candidate(4, &cwd, &[cwd.join("main.cmd").to_str().unwrap()]);
+        absolute.cwd = None;
+        host.candidates.replace(vec![absolute]);
+        assert!(
+            try_status_with_host(&h, &host, "demo")
+                .unwrap()
+                .is_external()
+        );
+    }
+
+    #[test]
+    fn 脚本作为别人的参数不算运行中() {
+        // 场景：另一个脚本将本软件脚本当参数打开，不算本软件在运行（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["main.cmd"], "");
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["other.cmd", "main.cmd"])]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 别人的进程核对不了时不影响本软件() {
+        // 场景：同一解释器的其他进程带着访问不了的路径，本软件状态照常给出，也不把它认成自己（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["main.cmd"], "");
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["nul", "main.cmd"])]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+        host.candidates
+            .borrow_mut()
+            .push(candidate(2, &cwd, &["main.cmd"]));
+        assert!(matches!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Running { pid: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn 自带程序不带参数启动仍算运行中() {
+        // 场景：自带程序配置了最小化选项，双击启动不带参数仍识别（issue #014）
+        let (_tmp, h, dir) = app("");
+        let cwd = dir.join("app");
+        fs::write(cwd.join("demo.exe"), []).unwrap();
+        fs::write(
+            dir.join("aineo.toml"),
+            BASE.replace("[run]", "[run]\nargs=['--minimized']"),
+        )
+        .unwrap();
+        let host = Fake::running_at(registry::canonicalize(cwd.join("demo.exe")).unwrap());
+        host.candidates.replace(vec![candidate(1, &cwd, &[])]);
+        assert!(
+            try_status_with_host(&h, &host, "demo")
+                .unwrap()
+                .is_external()
+        );
+    }
+
+    #[test]
+    fn 按模块启动时核对模块名() {
+        // 场景：外部解释器使用 -m 启动，只匹配以同一模块参数开头的进程（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(&["-m", "demo"], "");
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["-m", "other"])]);
+        assert_eq!(
+            try_status_with_host(&h, &host, "demo").unwrap(),
+            RunState::Stopped
+        );
+        host.candidates
+            .replace(vec![candidate(2, &cwd, &["-m", "demo", "--extra"])]);
+        assert!(
+            try_status_with_host(&h, &host, "demo")
+                .unwrap()
+                .is_external()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 真实进程按脚本区分() {
+        // 场景：临时解释器运行两个脚本，停止 main.cmd 后 other.cmd 仍在运行（issue #014）
+        use std::os::windows::process::CommandExt;
+        struct Child(std::process::Child);
+        impl Drop for Child {
+            fn drop(&mut self) {
+                // 关闭输入让 set /p 退出，失败断言同样回收子进程。
+                drop(self.0.stdin.take());
+                if let Err(e) = self.0.wait() {
+                    eprintln!("回收测试进程失败：{e}");
+                }
+            }
+        }
+        let (tmp, h, cwd, _) = interpreter(&["/D", "/C", "main.cmd"], "");
+        let exe = tmp.path().join("shared.exe");
+        let root = std::env::var_os("SystemRoot").unwrap();
+        fs::copy(Path::new(&root).join("System32/cmd.exe"), &exe).unwrap();
+        let start = |script: &str| {
+            use std::io::{BufRead, BufReader};
+            fs::write(cwd.join(script), b"@echo ready\r\n@set /p input=wait\r\n").unwrap();
+            let mut child = Child(
+                Command::new(&exe)
+                    .current_dir(&cwd)
+                    .args(["/D", "/C", script])
+                    .creation_flags(0x08000000)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut ready = String::new();
+            BufReader::new(child.0.stdout.as_mut().unwrap())
+                .read_line(&mut ready)
+                .unwrap();
+            assert_eq!(ready.trim_end(), "ready");
+            child
+        };
+        let mut other = start("other.cmd");
+        assert_eq!(
+            try_status_with_host(&h, &SystemHost, "demo").unwrap(),
+            RunState::Stopped
+        );
+        let mut main = start("main.cmd");
+        assert!(
+            matches!(try_status_with_host(&h, &SystemHost, "demo").unwrap(),
+            RunState::Running {pid, external:true, ..} if pid == main.0.id())
+        );
+        stop_with_host(&h, &SystemHost, "demo").unwrap();
+        assert!(main.0.try_wait().unwrap().is_some());
+        assert!(other.0.try_wait().unwrap().is_none());
+    }
 
     #[test]
     fn 外部启动的进程算运行中() {

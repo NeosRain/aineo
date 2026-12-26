@@ -262,6 +262,7 @@ pub struct Toggle {
     pub controls: Vec<Control>,
     pub setting: Option<String>,
     pub process: Option<String>,
+    pub process_args: Option<Vec<String>>,
     pub autostart: Option<Autostart>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -378,6 +379,12 @@ impl Manifest {
             }
         }
         for t in &self.toggle {
+            if t.process_args.is_some() && t.process.is_none() {
+                return Err(format!(
+                    "开关「{}」声明 process_args 时必须指定 process",
+                    t.id
+                ));
+            }
             if t.controls.is_empty()
                 || t.controls.iter().collect::<HashSet<_>>().len() != t.controls.len()
             {
