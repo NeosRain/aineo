@@ -323,7 +323,7 @@ pub fn try_status_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<Ru
     })
 }
 
-fn entry_path(app: &App) -> Result<PathBuf> {
+pub(crate) fn entry_path(app: &App) -> Result<PathBuf> {
     let run = &app.manifest.run;
     let cwd = app.dir.join(&run.cwd);
     match find_program(&app.manifest.id, &cwd, run)? {

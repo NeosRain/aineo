@@ -1113,29 +1113,45 @@ key="show"
 [[hotkey]]
 id="hide"
 label="隐藏"
-keys="F3"
+keys="Ctrl+Alt+Shift+F23"
 "#,
     )
     .unwrap();
-    let list = || json_output(root, &["hotkeys", "--json"]);
-    assert_eq!(list()["rows"][0]["combo"], Value::Null);
-    json_output(root, &["set", "demo", "show", "alt+control+k"]);
-    assert_eq!(list()["rows"][0]["combo"], "Ctrl+Alt+K");
-    json_output(root, &["set", "demo", "show", "F1, f3"]);
+    // 总表还会列出这台电脑上别的软件占用的组合，只看样例自己的。
+    let list = || {
+        let view = json_output(root, &["hotkeys", "--json"]);
+        let rows = view["rows"].as_array().unwrap().iter();
+        rows.filter(|row| row["app_id"] == "demo")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(list()[0]["combo"], Value::Null);
+    assert_eq!(list()[0]["multiple"], true);
+    json_output(root, &["set", "demo", "show", "alt+control+shift+f21"]);
+    assert_eq!(list()[0]["combo"], "Ctrl+Alt+Shift+F21");
+    json_output(
+        root,
+        &[
+            "set",
+            "demo",
+            "show",
+            "Ctrl+Alt+Shift+F22, ctrl+alt+shift+f23",
+        ],
+    );
     let view = list();
-    assert_eq!(view["rows"].as_array().unwrap().len(), 3);
-    assert_eq!(view["rows"][0]["combo"], "F3");
-    assert_eq!(view["rows"][1]["conflict"], true);
+    assert_eq!(view.len(), 3);
+    assert_eq!(view[0]["combo"], "Ctrl+Alt+Shift+F23");
+    assert_eq!(view[1]["conflict"], true);
     let out = aineo(root, &["hotkeys"]);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
         out.status.success()
             && text.contains("冲突")
             && text.contains("显示")
-            && text.contains("F3")
+            && text.contains("Ctrl+Alt+Shift+F23")
     );
     json_output(root, &["set", "demo", "show", ""]);
-    assert_eq!(list()["rows"][0]["combo"], Value::Null);
+    assert_eq!(list()[0]["combo"], Value::Null);
     assert_eq!(
         serde_json::from_str::<Value>(&fs::read_to_string(dir.join("data.json")).unwrap()).unwrap(),
         json!({"show":[]})
