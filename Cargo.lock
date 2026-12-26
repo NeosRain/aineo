@@ -46,6 +46,7 @@ dependencies = [
 name = "aineo-core"
 version = "0.1.0"
 dependencies = [
+ "aineo-handles",
  "chrono",
  "codepage",
  "dunce",
