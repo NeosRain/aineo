@@ -6,6 +6,7 @@ pub mod activity;
 pub mod api;
 pub mod backup;
 pub mod catalog;
+pub mod check;
 #[cfg(test)]
 mod fixtures;
 pub mod guide;

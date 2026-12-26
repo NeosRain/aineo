@@ -71,6 +71,46 @@ fn bundled(app: &App, cwd: &Path, exe: &Path) -> Result<bool> {
     Ok(false)
 }
 
+/// 只用于接入体检。进程识别本身不依赖解释器名单。
+pub(crate) fn ambiguous_interpreter(app: &App, exe: &Path, args: &[String]) -> Result<bool> {
+    let name = exe
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let interpreter = name.starts_with("python")
+        || name.starts_with("autohotkey")
+        || matches!(
+            name.as_str(),
+            "py" | "pyw"
+                | "node"
+                | "deno"
+                | "bun"
+                | "java"
+                | "javaw"
+                | "ruby"
+                | "perl"
+                | "php"
+                | "powershell"
+                | "pwsh"
+                | "cmd"
+                | "wscript"
+                | "cscript"
+                | "mshta"
+                | "bash"
+                | "dotnet"
+        );
+    if !interpreter || args.is_empty() {
+        return Ok(interpreter);
+    }
+    let cwd = app.dir.join(&app.manifest.run.cwd);
+    let args: Vec<OsString> = args.iter().map(Into::into).collect();
+    if script(&args, Some(&cwd)).map_err(io_error(exe))?.is_some() {
+        return Ok(false);
+    }
+    bundled(app, &cwd, exe)
+}
+
 pub(crate) fn processes(
     app: &App,
     host: &dyn Host,

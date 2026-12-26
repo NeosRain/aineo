@@ -4,7 +4,7 @@ mod api;
 use aineo_core::{
     action,
     activity::{self, Source},
-    backup, catalog, guide,
+    backup, catalog, check, guide,
     home::{Home, resolve_home},
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
@@ -155,6 +155,12 @@ enum Command {
         remove: Option<String>,
         #[arg(long, num_args = 2)]
         rename: Vec<String>,
+    },
+    /// 接入体检，省略 ID 时检查全部软件
+    Check {
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// 查看配置文件、设置项、开关和操作
     Settings {
@@ -596,6 +602,21 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 println!("{n}");
             }
         }
+        Command::Check { id, json } => {
+            let apps = match &id {
+                Some(id) => vec![check::app(&home, id)?],
+                None => check::all(&home)?,
+            };
+            let passed = apps.iter().all(|r| r.passed);
+            if json {
+                println!("{}", json!({"passed":passed,"apps":apps}));
+            } else {
+                show_check(&apps, id.is_none());
+            }
+            if !passed {
+                std::process::exit(1);
+            }
+        }
         Command::Settings { id, json } => {
             let view = settings::describe(&home, &id)?;
             if json {
@@ -947,6 +968,39 @@ fn open_url(url: &str) -> Result<(), String> {
         return Err(format!("调用系统浏览器失败：{status}"));
     }
     Ok(())
+}
+
+fn show_check(apps: &[check::Report], summary: bool) {
+    use check::Level;
+    for report in apps {
+        let id = &report.id;
+        if report.findings.is_empty() {
+            println!("{id}  没有发现问题");
+            continue;
+        }
+        let must = report
+            .findings
+            .iter()
+            .filter(|f| f.level == Level::Must)
+            .count();
+        let should = report.findings.len() - must;
+        println!("{id}  必须改 {must} 处，建议改 {should} 处");
+        for f in &report.findings {
+            let level = match f.level {
+                Level::Must => "必须改",
+                Level::Should => "建议改",
+            };
+            println!("  {level}  {}  {}", f.at, f.problem);
+            println!("          怎么改：{}", f.fix);
+        }
+    }
+    if summary {
+        let total = apps.len();
+        let must = apps.iter().filter(|r| !r.passed).count();
+        let clean = apps.iter().filter(|r| r.findings.is_empty()).count();
+        let should = total - must - clean;
+        println!("共检查 {total} 个软件：{must} 个必须改，{should} 个只有建议，{clean} 个没有问题");
+    }
 }
 
 fn show_install(app: &registry::App) {

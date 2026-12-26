@@ -130,8 +130,13 @@ impl Document {
     }
 
     pub fn get(&self, s: &Setting) -> Option<Value> {
+        self.lookup(s).and_then(Result::ok)
+    }
+
+    /// 键缺失为 None，键存在但无法读成设置值时返回具体原因。
+    pub(crate) fn lookup(&self, s: &Setting) -> Option<Result<Value, &'static str>> {
         match self {
-            Self::Yaml(doc) => doc.get(&s.key),
+            Self::Yaml(doc) => doc.lookup(&s.key),
             Self::Json(doc) => {
                 let mut v = doc;
                 for k in s.key.split('.') {
@@ -141,7 +146,7 @@ impl Document {
                         v.get(k)?
                     };
                 }
-                Some(v.clone())
+                Some(Ok(v.clone()))
             }
             Self::Toml(doc) => {
                 let mut item = doc.as_item();
@@ -152,31 +157,35 @@ impl Document {
                         item.get(k)?
                     };
                 }
-                match item.as_value()? {
-                    Toml::String(v) => Some(v.value().clone().into()),
-                    Toml::Boolean(v) => Some((*v.value()).into()),
-                    Toml::Integer(v) => Some((*v.value()).into()),
-                    Toml::Float(v) => Some((*v.value()).into()),
-                    _ => None,
-                }
+                Some(match item.as_value() {
+                    Some(Toml::String(v)) => Ok(v.value().clone().into()),
+                    Some(Toml::Boolean(v)) => Ok((*v.value()).into()),
+                    Some(Toml::Integer(v)) => Ok((*v.value()).into()),
+                    Some(Toml::Float(v)) => Ok((*v.value()).into()),
+                    _ => Err("不是可读取的 TOML 标量"),
+                })
             }
             Self::Ini(doc) => {
                 let (section, key) = s.key.split_once('.')?;
                 let raw = doc.get_from(Some(section), key)?;
-                match s.kind {
+                Some(match s.kind {
                     Kind::Bool => [true, false]
                         .into_iter()
                         .find(|b| s.bool_text(*b) == raw)
-                        .map(Value::Bool),
-                    Kind::Number => raw.parse().ok().map(Value::Number),
-                    Kind::Select => s
+                        .map(Value::Bool)
+                        .ok_or("无法按声明读取 INI 布尔值"),
+                    Kind::Number => raw
+                        .parse()
+                        .map(Value::Number)
+                        .map_err(|_| "无法读取 INI 数字"),
+                    Kind::Select => Ok(s
                         .options
                         .iter()
                         .find(|o| text(&o.value) == raw)
                         .map(|o| o.value.clone())
-                        .or_else(|| Some(raw.into())),
-                    Kind::Text => Some(raw.into()),
-                }
+                        .unwrap_or_else(|| raw.into())),
+                    Kind::Text => Ok(raw.into()),
+                })
             }
         }
     }

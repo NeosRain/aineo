@@ -2,7 +2,7 @@
 
 软件文件夹是根目录下的 `apps/<id>/`。放入合法的 `aineo.toml` 即完成登记。根目录由 `AINEO_HOME` 指定，未设置时使用 aineo 可执行文件所在的文件夹。
 
-可选的 `[[config]]`、`[[setting]]`、`[[toggle]]` 和 `[[action]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。
+可选的 `[[config]]`、`[[setting]]`、`[[toggle]]` 和 `[[action]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。写好清单后运行 `aineo check <id>`，按[体检](integration.md#体检)提示核对和修改。
 
 可选顶层字段 `tray` 默认为 `false`。支持[托盘托管](integration.md#托盘托管)的软件可声明 `tray = true`，由软件自行响应 `AINEO_TRAY=1`。
 
