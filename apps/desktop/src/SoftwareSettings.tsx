@@ -1,70 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown16Regular, ChevronRight16Regular } from "@fluentui/react-icons";
-import { Dropdown, Input, Option, SpinButton, Spinner, Switch } from "@fluentui/react-components";
+import { Spinner } from "@fluentui/react-components";
 import { invoke } from "@tauri-apps/api/core";
 import { ConfigDialog, type ConfigTarget } from "./ConfigDialog";
-import { runState } from "./runState";
+import { SettingsRow, SettingsSync, useEditor } from "./SettingsRows";
 import { t } from "./i18n";
 import {
-  takeoverMessage, type Takeover, displayValue, parseValue, shouldRestart, toggleState,
+  type Takeover, shouldRestart,
   groupSettings, groupSummary, isExpanded, type Expansion,
-  type AppSettings, type Item, type Setting, type SetOutcome, type Toggle, type Value,
+  type AppSettings, type Item, type SetOutcome, type Toggle,
 } from "./model/settings";
-
-function Label({ item }: { item: Item }) {
-  return <div className="setting-label">{item.label}
-    {item.help && <div className="setting-help">{item.help}</div>}
-  </div>;
-}
-
-function SettingRow({ setting, disabled, save }: {
-  setting: Setting; disabled: boolean; save: (value: Value) => void;
-}) {
-  const { kind, value, options, label } = setting;
-  const display = displayValue(kind, value, options);
-  const [invalid, setInvalid] = useState(false);
-
-  function commit(input: string | boolean) {
-    const next = parseValue(kind, input, options, setting);
-    setInvalid(next === undefined);
-    if (next !== undefined && next !== value) save(next);
-  }
-
-  function control() {
-    const props = { "aria-label": label, disabled };
-    switch (kind) {
-      case "bool":
-        return <Switch {...props} checked={display === true} onChange={(_, data) => commit(data.checked)}/>;
-      case "number":
-        return <SpinButton {...props} className="setting-input" precision={10}
-          min={setting.min ?? undefined} max={setting.max ?? undefined}
-          value={typeof value === "number" ? value : null} displayValue={String(display)}
-          onChange={(_, data) => commit(data.displayValue ?? String(data.value))}/>;
-      case "select": {
-        const index = options.findIndex(option => option.value === value);
-        return <Dropdown {...props} className="setting-input" value={String(display)}
-          selectedOptions={index < 0 ? [] : [String(index)]}
-          onOptionSelect={(_, data) => { if (data.optionValue !== undefined) commit(data.optionValue); }}>
-          {options.map((option, i) => <Option key={i} value={String(i)}>{option.label}</Option>)}
-        </Dropdown>;
-      }
-      case "text":
-        return <Input {...props} className="setting-input" key={String(display)}
-          defaultValue={String(display)} onBlur={e => {
-            if (e.target.value !== display) commit(e.target.value);
-          }} onKeyDown={e => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-          }}/>;
-    }
-  }
-
-  return <div className="setting-row">
-    <Label item={setting}/>
-    {value === null && <span className="setting-help">{t("unset")}</span>}
-    {control()}
-    {invalid && <div role="alert">{t("invalidNumber")}</div>}
-  </div>;
-}
 
 type ActionResult = { code: number; timed_out: boolean; stdout: string; stderr: string };
 type Notify = (message: string) => void;
@@ -167,79 +112,48 @@ export default function SoftwareSettings({
   id: string; revision: number; running: boolean; busy: boolean; notify: Notify; restart: () => void;
 }) {
   const expansion = useExpansion(id);
+  const sync = useContext(SettingsSync);
+  const cached = sync?.reads.get(id);
   const [view, setView] = useState<AppSettings>();
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
-  const [writing, setWriting] = useState(false);
-  const [writeError, setWriteError] = useState("");
+  const editor = useEditor({ id, takeover, setTakeover, notify, saved, refresh });
+  const { writing, writeError, setWriteError } = editor;
   const [target, open] = useState<ConfigTarget>();
   const [ask, setAsk] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const disabled = busy || writing || refreshing || !!error;
-  function refresh() {
+  const disabled = busy || writing || refreshing || !!cached?.refreshing || !!error;
+  function refresh(next?: Toggle) {
+    sync?.refresh(id);
+    if (next) setView(current => current && { ...current,
+      toggles: current.toggles.map(toggle => toggle.id === next.id ? next : toggle),
+    });
     setRefreshing(true);
     setVersion(n => n + 1);
   }
 
   useEffect(() => {
-    if (writing) return;
+    if (writing || cached?.refreshing) return;
+    // 搜索期间详情复用同一次读取，继续输入或打开详情不再请求全部设置。
+    if (cached?.result !== undefined) {
+      if (typeof cached.result === "string") setError(cached.result);
+      else { setView(cached.result); setError(""); }
+      setRefreshing(false);
+      return;
+    }
     let active = true;
     invoke<AppSettings>("app_settings", { id }).then(result => {
       if (active) { setView(result); setError(""); }
     }).catch(e => { if (active) setError(String(e)); })
       .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, [id, revision, running, version, writing]);
+  }, [id, revision, running, version, writing, cached]);
 
   function saved(result: SetOutcome) {
     setWriteError("");
     open(undefined);
     setAsk(shouldRestart(result));
     refresh();
-  }
-
-  async function authorize(key: string) {
-    setWriting(true);
-    setWriteError("");
-    try {
-      await runState("takeover", id, { key });
-      setTakeover();
-      refresh();
-    } catch (e) {
-      setWriteError(String(e));
-    } finally {
-      setWriting(false);
-    }
-  }
-
-  async function change(item: Setting | Toggle, value: Value) {
-    setWriting(true);
-    setWriteError("");
-    try {
-      if ("state" in item) {
-        const next = await runState<Toggle>("set_toggle", id, { key: item.id, on: value });
-        if (takeover?.id === id && takeover.key === item.id) setTakeover();
-        setView(current => current && { ...current,
-          toggles: current.toggles.map(toggle => toggle.id === next.id ? next : toggle),
-        });
-        refresh();
-      } else {
-        saved(await runState<SetOutcome>("set_setting", id, { key: item.id, value }));
-      }
-    } catch (e) {
-      const hint = takeoverMessage(e);
-      if (hint && "state" in item) {
-        setTakeover({ id, key: item.id, message: hint });
-        return;
-      }
-      const message = item.label + " · " + String(e);
-      setWriteError(message);
-      notify(message);
-      // 组合开关可能已有部分操作成功。
-      refresh();
-    } finally {
-      setWriting(false);
-    }
   }
 
   if (!view && !error) return null;
@@ -255,24 +169,8 @@ export default function SoftwareSettings({
       <Card {...cardProps} key={keys[index]} name={keys[index]}
         title={card.group ?? t("settings")} summary={groupSummary(card)}>
         {card.errors.map(message => <p key={message} role="alert">{message}</p>)}
-        {card.toggles.map(toggle => {
-          const { checked, mixed } = toggleState(toggle.state);
-          return <div className="setting-row" key={toggle.id}>
-            <Label item={toggle}/>
-            {mixed && <span className="mixed-label">{t("mixed")}</span>}
-            <Switch aria-label={toggle.label} checked={checked} disabled={disabled}
-              input={mixed ? { role: "checkbox", "aria-checked": "mixed" } : {}}
-              indicator={{ className: mixed ? "mixed-indicator" : "" }}
-              onChange={(_, data) => change(toggle, data.checked)}/>
-            {takeover?.id === id && takeover.key === toggle.id && <div role="alert">
-              <p>{takeover.message}</p>
-              <button disabled={disabled} onClick={() => authorize(toggle.id)}>{t("takeover")}</button>
-            </div>}
-            {toggle.parts.map((part, i) => part.error && <div key={i} role="alert">{part.error}</div>)}
-          </div>;
-        })}
-        {card.settings.map(setting => <SettingRow key={setting.id} setting={setting}
-          disabled={disabled || !!setting.configError} save={value => change(setting, value)}/>)}
+        {card.toggles.map(item => <SettingsRow key={item.id} item={item} editor={editor} disabled={disabled}/>)}
+        {card.settings.map(item => <SettingsRow key={item.id} item={item} editor={editor} disabled={disabled}/>)}
         <Actions {...actionProps} items={card.actions}/>
       </Card>)}
     <Card {...cardProps} name="more" title={t("more")} summary={t("moreHint")}>

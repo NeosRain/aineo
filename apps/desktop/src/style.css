@@ -146,6 +146,18 @@ main {
   overflow: auto; overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--line);
   padding: 16px; border-radius: 8px; box-shadow: var(--shadow);
 }
+.item .all-results { color: var(--acc-fg); background: var(--acc); }
+.groups .item + section { margin-top: 2px; }
+.search-results section + section { margin-top: 12px; }
+.result-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.result-title .icon { width: 22px; height: 22px; border-radius: 5px; font-size: 11px; }
+.result-title strong { flex: 1 1 90px; min-width: 0; font-weight: 600; }
+.result-title span:not(.icon) { font-size: 12px; color: var(--warn); }
+.shell .result-title button { height: 24px; padding: 0 8px; }
+.shell .result-title .open-detail { padding: 0; background: var(--clear); border: none; color: var(--acc); }
+.shell .result-title .open-detail:hover { text-decoration: underline; }
+.search-results .setting-row { min-height: 43px; padding: 6px 12px; }
+.search-results mark { background: var(--acc-soft); color: var(--acc); border-radius: 3px; }
 .identity { gap: 12px; flex-wrap: wrap; }
 .identity > div { min-width: 0; flex: 1 1 110px; }
 .identity .running { color: var(--ok); }

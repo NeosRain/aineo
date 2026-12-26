@@ -56,10 +56,19 @@ export function groupByTags(apps: AppView[]) {
   return result.sort((a, b) => Number(a.tag === last) - Number(b.tag === last));
 }
 
+export function searchTerms(query: string) {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+export function includesAll(terms: string[], ...fields: string[]) {
+  const values = fields.map(field => field.toLowerCase());
+  return terms.every(term => values.some(value => value.includes(term)));
+}
+
 export function filterApps(apps: AppView[], query: string) {
-  const term = query.trim().toLowerCase();
+  const terms = searchTerms(query);
   return apps.filter(app =>
-    [app.name, app.id, app.description, app.category ?? "", ...app.tags].some(value => value.toLowerCase().includes(term))
+    includesAll(terms, app.name, app.id, app.description, app.category ?? "", ...app.tags)
   );
 }
 
