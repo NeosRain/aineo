@@ -131,6 +131,14 @@ fn candidates(exe: &Path) -> Result<Vec<Candidate>> {
         .collect())
 }
 
+pub(super) fn started_at(pid: u32) -> Result<Option<u64>> {
+    let mut system =
+        System::new().map_err(|e| invalid(Path::new("run.json"), format!("无法查询进程：{e}")))?;
+    let pid = sysinfo::Pid::from_u32(pid);
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    Ok(system.process(pid).map(sysinfo::Process::start_time))
+}
+
 impl Host for SystemHost {
     fn processes(&self, exe: &Path) -> Result<Vec<Candidate>> {
         candidates(exe)
@@ -140,6 +148,22 @@ impl Host for SystemHost {
     fn kill_tree(&self, pid: u32) -> Result<()> {
         execute(utility("taskkill.exe")?.args(["/T", "/F", "/PID", &pid.to_string()]))?;
         Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn kill_tree(&self, pid: u32) -> Result<()> {
+        let mut system = System::new()
+            .map_err(|e| invalid(Path::new("run.json"), format!("无法查询进程：{e}")))?;
+        let pid = sysinfo::Pid::from_u32(pid);
+        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        if system.process(pid).is_some_and(sysinfo::Process::kill) {
+            Ok(())
+        } else {
+            Err(invalid(
+                Path::new("run.json"),
+                format!("无法结束进程 {pid}"),
+            ))
+        }
     }
 
     fn kill(&self, pid: u32) -> Result<()> {
@@ -199,6 +223,12 @@ if ($level -notin @('Highest','Limited','0','1')) { throw "计划任务权限未
     fn task(&self, name: &str, run: bool) -> Result<()> {
         execute(utility("schtasks.exe")?.args([if run { "/Run" } else { "/End" }, "/TN", name]))?;
         Ok(())
+    }
+    fn launch_direct(&self, home: &Home, app: &crate::registry::App) -> Result<Option<u32>> {
+        match launch::direct(home, app, launch::Mode::Detached)? {
+            launch::Launched::Detached { pid } => Ok(Some(pid)),
+            launch::Launched::Exited { .. } => unreachable!("后台启动只返回进程编号"),
+        }
     }
     fn launch(&self, home: &Home, id: &str) -> Result<()> {
         launch::launch(home, id, launch::Mode::Detached)?;
