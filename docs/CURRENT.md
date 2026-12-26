@@ -15,3 +15,4 @@
 | 配置方案 | `aineo profile export/preview/apply/undo/list`，桌面详情页「配置方案」，MCP 可套用（记动态、可撤回） | 待真机：桌面拖入 .aineo-profile、导出保存 |
 | 更新检查 | 每天首次打开桌面查一次，列表徽标、托盘「有 N 个更新」；`aineo outdated`；`aineo self-update` | 待下个 Release 后真机验收自我更新 |
 | 界面地址与分组 | 清单 `[ui]`、`group`、`process_args`，`aineo open <id>`，详情页和托盘的「打开界面」 | 待真机：装上新版后看桌面和托盘效果；现有软件的清单还没写这些字段 |
+| 搜索设置项 | 「我的软件」搜索框同时搜软件、设置项和开关，右侧直接改；需重启的在软件名旁提示 | 待真机：装上新版后改一项设置、点一次重启 |
