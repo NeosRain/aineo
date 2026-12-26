@@ -15,7 +15,7 @@ use std::{
 };
 mod autostart;
 use autostart::*;
-pub(crate) use autostart::{enabled, managed, set_enabled, takeover};
+pub(crate) use autostart::{admin_task, enabled, managed, set_enabled, takeover};
 mod files;
 mod steps;
 mod system;

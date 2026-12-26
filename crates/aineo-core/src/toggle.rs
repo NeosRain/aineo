@@ -1,9 +1,11 @@
 //! 组合开关按固定顺序执行，各部分分别报告状态。
 pub(crate) mod system;
+#[cfg(test)]
+pub(crate) mod task_host;
 use crate::{
     activity,
     home::Home,
-    launch::matching,
+    launch::{handoff, matching},
     manifest::{Autostart, Control, Toggle},
     migrate,
     registry::{self, App, Result, invalid},
@@ -25,6 +27,9 @@ pub struct Candidate {
 pub trait Host {
     /// 按程序路径列出候选。仅名称一致但读不到路径时，标记 has_exe = false。
     fn processes(&self, exe: &Path) -> Result<Vec<Candidate>>;
+    fn started_at(&self, pid: u32) -> Result<Option<u64>> {
+        system::started_at(pid)
+    }
     fn kill(&self, pid: u32) -> Result<()>;
     fn kill_tree(&self, pid: u32) -> Result<()> {
         self.kill(pid)
@@ -34,6 +39,10 @@ pub trait Host {
     fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()>;
     fn task(&self, name: &str, run: bool) -> Result<()>;
     fn launch(&self, home: &Home, id: &str) -> Result<()>;
+    /// 已在执行端，不能再次交给计划任务。旧 Host 的开关只需要知道是否成功。
+    fn launch_direct(&self, home: &Home, app: &App) -> Result<Option<u32>> {
+        self.launch(home, &app.manifest.id).map(|()| None)
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -158,9 +167,32 @@ pub(crate) fn view(app: &App, host: &dyn Host, t: &Toggle) -> ToggleView {
 }
 
 fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Result<()> {
-    let (exe, candidates) = process_target(app, host, t)?;
+    let action = if on {
+        handoff::Action::Start
+    } else {
+        handoff::Action::Stop
+    };
+    if handoff::send(app, host, action, Some(&t.id))?.is_some() {
+        return Ok(());
+    }
+    process_direct(home, host, app, t, on, false)
+}
+
+pub(crate) fn process_direct(
+    home: &Home,
+    host: &dyn Host,
+    app: &App,
+    t: &Toggle,
+    on: bool,
+    in_task: bool,
+) -> Result<()> {
+    let (exe, args) = process_spec(app, t)?;
+    // 任务侧须重新核对完整路径，不沿用普通权限按进程名识别的退路。
+    let candidates = matching::processes(app, host, &exe, &args, !in_task)?;
     let task = match &t.autostart {
-        Some(source @ Autostart::Schtask(task)) if !migrate::managed(app, source)? => Some(task),
+        Some(source @ Autostart::Schtask(task)) if !in_task && !migrate::managed(app, source)? => {
+            Some(task)
+        }
         _ => None,
     };
     if on {
@@ -169,7 +201,7 @@ fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Res
         }
         return match task {
             Some(name) => host.task(name, true),
-            None => host.launch(home, &app.manifest.id),
+            None => host.launch_direct(home, app).map(|_| ()),
         };
     }
     for candidate in candidates {
@@ -192,8 +224,11 @@ pub fn autostart(home: &Home, id: &str) -> Result<()> {
 }
 fn autostart_with(home: &Home, host: &dyn Host, id: &str) -> Result<()> {
     let app = registry::info(home, id)?;
+    if handoff::receive(home, host, &app)? {
+        return Ok(());
+    }
     if migrate::enabled(&app)? {
-        host.launch(home, id)?;
+        host.launch_direct(home, &app)?;
     }
     Ok(())
 }
@@ -279,12 +314,148 @@ pub fn set(home: &Home, host: &dyn Host, id: &str, key: &str, on: bool) -> Resul
 }
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::task_host::{Machine, Response};
     use super::*;
     use crate::{backup, fixtures::*, settings};
     use std::{
         cell::{Cell, RefCell},
         fs,
     };
+
+    #[test]
+    fn 接管的管理员软件能关闭开关() {
+        // 场景：登录任务启动管理员软件后，普通权限关开关，同时停止进程和自启（issue #018）
+        let m = Machine::new();
+        m.login().unwrap();
+        assert_eq!(m.switch(false).unwrap().state, "off");
+        assert!(!m.running.get() && !m.enabled());
+    }
+
+    #[test]
+    fn 接管的管理员软件由任务启动() {
+        // 场景：管理员软件未运行时，打开开关和后台启动都由已有任务执行（issue #018）
+        let m = Machine::new();
+        m.record(true, false);
+        assert_eq!(m.switch(true).unwrap().state, "on");
+        assert!(m.elevated.get());
+        m.switch(false).unwrap();
+        let launched = crate::launch::launch_with_host(&m.home, &m, "demo").unwrap();
+        assert!(matches!(
+            launched,
+            crate::launch::Launched::Detached { pid: 42 }
+        ));
+        assert!(m.running.get() && m.elevated.get() && !m.enabled());
+    }
+
+    #[test]
+    fn 过期请求不影响开机自启() {
+        // 场景：遗留了过期的停止请求，登录任务清掉请求后按原标记启动（issue #018）
+        let m = Machine::new();
+        let path = m.dir.join("logs/request.json");
+        fs::write(&path, r#"{"id":17,"time":1,"action":"stop"}"#).unwrap();
+        fs::write(m.dir.join("logs/result.json"), r#"{"id":17,"result":null}"#).unwrap();
+        m.login().unwrap();
+        assert!(m.running.get() && !path.exists());
+        assert!(!m.dir.join("logs/result.json").exists());
+    }
+
+    #[test]
+    fn 任务侧失败时开关保持原状() {
+        // 场景：任务侧停止失败，普通权限收到原始错误且自启与进程保持开启（issue #018）
+        let m = Machine::new();
+        m.login().unwrap();
+        m.response.set(Response::Denied);
+        let error = m.switch(false).unwrap_err().to_string();
+        assert!(error.contains("任务侧拒绝访问"), "{error}");
+        assert_eq!(m.state(), "on");
+        assert!(m.enabled());
+    }
+
+    #[test]
+    fn 任务没有回应时报错并清理() {
+        // 场景：触发失败或任务未回复，报中文错误并清理请求、结果，回退自启（issue #018）
+        for (response, reason) in [
+            (Response::Silent, "超时"),
+            (Response::WrongId, "超时"),
+            (Response::Failed, "无法触发"),
+        ] {
+            let m = Machine::new();
+            m.record(true, false);
+            m.response.set(response);
+            let error = m.switch(true).unwrap_err().to_string();
+            assert!(error.contains(reason) && error.contains("demo"), "{error}");
+            assert!(!m.enabled() && !m.running.get());
+            for file in fs::read_dir(m.dir.join("logs")).unwrap() {
+                assert_eq!(file.unwrap().path().extension().unwrap(), "lock");
+            }
+        }
+    }
+
+    #[test]
+    fn 同一软件并发启停不覆盖请求() {
+        // 场景：开关正等待任务时再次停止，第二个请求报忙，首个请求和任务侧取锁不受影响（issue #018）
+        let m = Machine::new();
+        m.login().unwrap();
+        m.response.set(Response::Concurrent);
+        assert_eq!(m.switch(false).unwrap().state, "off");
+        assert!(!m.dir.join("logs/request.json").exists());
+        assert!(!m.dir.join("logs/result.json").exists());
+    }
+
+    #[test]
+    fn 任务侧只停开关指定的进程() {
+        // 场景：开关指向辅助进程，关闭后只有辅助进程停止（issue #018）
+        let m = Machine::new();
+        m.manifest(&[], "process='worker.exe'");
+        m.login().unwrap();
+        m.worker.set(true);
+        assert_eq!(m.switch(false).unwrap().state, "off");
+        assert!(m.running.get() && !m.worker.get());
+    }
+
+    #[test]
+    fn 读不到命令行时按运行记录识别() {
+        // 场景：普通权限读不到主程序路径和参数，仅有效且匹配的记录能识别并关闭（issue #018）
+        let m = Machine::new();
+        m.manifest(&["-m", "demo"], "process='demo.exe'");
+        m.login().unwrap();
+        m.run_record(43, 100);
+        assert_eq!(m.state(), "mixed");
+        m.run_record(42, 10);
+        assert_eq!(m.state(), "mixed");
+        m.run_record(42, 100);
+        m.manifest(
+            &["-m", "demo"],
+            "process='demo.exe'\nprocess_args=['-m','worker']",
+        );
+        assert_eq!(m.state(), "mixed");
+        m.manifest(&["-m", "demo"], "process='demo.exe'");
+        assert_eq!(m.state(), "on");
+        assert_eq!(m.switch(false).unwrap().state, "off");
+        assert!(!m.running.get());
+    }
+
+    #[test]
+    fn 普通软件启停不经过任务() {
+        // 场景：没有接管记录或任务为普通权限，进程开关直接启停（issue #018）
+        for managed in [false, true] {
+            let m = Machine::new();
+            if managed {
+                m.record(false, false);
+            } else {
+                fs::remove_file(m.dir.join("autostart.json")).unwrap();
+                fs::write(m.dir.join("aineo.toml"), format!("{BASE}{PROCESS}")).unwrap();
+            }
+            m.response.set(Response::Failed);
+            assert_eq!(m.switch(true).unwrap().state, "on");
+            assert!(!m.elevated.get());
+            assert_eq!(m.switch(false).unwrap().state, "off");
+            assert!(!m.running.get());
+            crate::launch::launch_with_host(&m.home, &m, "demo").unwrap();
+            crate::launch::stop_with_host(&m.home, &m, "demo").unwrap();
+            assert!(!m.running.get());
+        }
+    }
 
     pub fn interpreter(args: &[&str], extra: &str) -> (tempfile::TempDir, Home, PathBuf, Fake) {
         let (tmp, home, dir) = app("");

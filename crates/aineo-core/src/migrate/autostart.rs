@@ -19,6 +19,25 @@ fn state(app: &App) -> Result<State> {
     })
 }
 
+/// 只有接管记录指向本软件的最高权限任务时，才经任务交接启停。
+pub(crate) fn admin_task(app: &App) -> Result<Option<String>> {
+    let path = app.dir.join("autostart.json");
+    if checked_child(&path)?.is_none() {
+        return Ok(None);
+    }
+    let Some(task) = state(app)?.task.filter(|task| task.admin) else {
+        return Ok(None);
+    };
+    let name = format!(r"\aineo\{}", app.manifest.id);
+    if !task.new_name.eq_ignore_ascii_case(&name) {
+        return Err(invalid(
+            &path,
+            format!("软件「{}」的接管任务不符", app.manifest.id),
+        ));
+    }
+    Ok(Some(name))
+}
+
 pub(crate) fn enabled(app: &App) -> Result<bool> {
     Ok(state(app)?.enabled)
 }
