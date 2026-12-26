@@ -60,6 +60,19 @@ fn 未适配软件功能灰显() {
     );
 }
 #[test]
+fn 有界面的软件总在托盘列出() {
+    // 场景：未托管、未运行且只有界面时，第一项是可用的打开界面。
+    let (_tmp, h, _) = app("[ui]\nurl='http://localhost/'");
+    let a = menu_with_host(&h, &Fake::new(false, false)).pop().unwrap();
+    assert!(!a.running && !a.adapted);
+    assert_eq!(a.items[0].label, "打开界面");
+    assert!(a.items[0].enabled);
+    assert_eq!(
+        serde_json::to_value(&a.items[0]).unwrap()["kind"],
+        "open_ui"
+    );
+}
+#[test]
 fn 无功能且未运行不列出() {
     // 场景：仅有设置项且未运行的软件不出现在托盘
     let (_tmp, h, _) = app(BOOL.split("[[toggle]]").next().unwrap());

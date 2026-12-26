@@ -7,6 +7,7 @@ export interface AppView {
   version: string;
   source: "local" | "copy" | "github-release" | "git";
   category?: string | null;
+  ui: boolean;
   homepage?: string | null;
   tags: string[];
   running: boolean;

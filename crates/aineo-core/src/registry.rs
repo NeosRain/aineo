@@ -457,6 +457,7 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
         name,
         version: String::new(),
         category: None,
+        ui: None,
         homepage: None,
         tags: Vec::new(),
         description: String::new(),

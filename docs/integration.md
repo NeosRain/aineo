@@ -14,6 +14,61 @@
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
+## 界面地址与分组
+
+软件提供网页界面时，用可选的 `[ui]` 声明 `url`，只填带主机名且不含用户名或密码的 HTTP 或 HTTPS 网址。项目主页仍填 `homepage`。确认入口启动时会自行打开界面才写 `auto_open = true`，默认值为 `false`。服务已可连接时，「打开界面」始终直接打开网址。否则 aineo 只在未运行时启动入口，等待端口就绪，最多等 30 秒。
+
+给相关的 `[[toggle]]`、`[[setting]]` 和 `[[action]]` 填相同的可选 `group`，详情页会把它们放进一张可折叠卡片。组名去掉首尾空白后不能为空。按开关、设置项、操作依次确定组名首次出现的顺序。常用操作可省略 `group`，直接放在详情页顶部。托盘不分组。
+
+**布尔状态保存在配置文件里时，用 `[[setting]]` 和 `type = "bool"`**，避免拆成「启用」「暂停」两个操作。软件能立即读取改动时再加 `apply = "hot"`。只执行一次的任务用 `[[action]]`。
+
+下面的完整清单假设 `app/collector.exe` 提供本机网页，监视 `config/prefs.json` 中的 `feed.enabled`，并支持单次同步参数。
+
+```toml
+id = "collector"
+name = "采集助手"
+homepage = "https://example.org/collector"
+
+[run]
+program = "collector.exe"
+cwd = "app"
+
+[source]
+kind = "copy"
+
+[ui]
+url = "http://127.0.0.1:18764/"
+auto_open = false
+
+[[config]]
+id = "prefs"
+path = "config/prefs.json"
+
+[[toggle]]
+id = "worker"
+label = "后台采集"
+controls = ["process"]
+group = "采集来源"
+
+[[setting]]
+id = "feed"
+label = "采集订阅源"
+config = "prefs"
+key = "feed.enabled"
+type = "bool"
+apply = "hot"
+group = "采集来源"
+
+[[action]]
+id = "sync"
+label = "立即同步"
+help = "检查订阅源中的新内容"
+args = ["--sync"]
+group = "采集来源"
+```
+
+用 `aineo info collector --json` 核对 `ui`，用 `aineo settings collector --json` 核对各项的 `group`（未填写时为 `null`）。确认允许启动软件后，用 `aineo open collector` 验证界面地址。
+
 ## 配置方案
 
 用稳定的设置项 ID 分享配置。数字项可用 `min`、`max` 声明套用时的闭区间。只有 `controls = ["setting"]` 的配置型开关可以分享。只将适合公开的值声明为设置项，勿把凭据或 API 连接映射为设置项。导出只选有值的标量和配置型开关，不读取凭据管理器或 API 连接。分享前检查文本是否含个人信息。
@@ -32,7 +87,7 @@ MCP 用 `list_profiles(id)` 查看推荐方案。调用 `preview_profile` 时传
 - Python 导入 os 后用 `if os.getenv("AINEO_TRAY") != "1": create_tray_icon()`。
 - C++/Qt 用 `if (qgetenv("AINEO_TRAY") != "1") trayIcon.show();`。
 
-用 `aineo tray` 或 MCP 的 `get_tray_menu` 查看菜单。运行中或有开关、操作的软件会列出。布尔设置项显示为勾选项，select 显示为单选子菜单。未适配软件仅可启动、停止或打开详情。
+用 `aineo tray` 或 MCP 的 `get_tray_menu` 查看菜单。运行中或声明了界面地址、开关、操作的软件会列出。布尔设置项显示为勾选项，select 显示为单选子菜单。未适配软件可启动、停止或打开详情。声明了界面地址时，第一项「打开界面」也可用。
 
 Windows 11 上，未适配软件可在详情页选择「收进托盘溢出区」，默认关闭。经用户同意后也可用 `aineo tray fold <id> on` 开启，`aineo tray fold <id> off` 恢复。需要 Windows 已为入口程序记录托盘图标偏好。原值保存在 `apps/<id>/tray.json`，卸载 aineo 时两种模式都会先恢复。
 

@@ -36,6 +36,7 @@ pub struct Part {
 }
 #[derive(Debug, serde::Serialize)]
 pub struct ToggleView {
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -121,6 +122,7 @@ pub(crate) fn view(app: &App, host: &dyn Host, t: &Toggle) -> ToggleView {
         id: t.id.clone(),
         label: t.label.clone(),
         help: t.help.clone(),
+        group: t.group.clone(),
         controls: t.controls.clone(),
         state,
         parts,
@@ -356,6 +358,7 @@ controls=["process"]
         highest: bool,
         fail_change: bool,
         stopped: Cell<bool>,
+        pub on_launch: Option<Box<dyn Fn()>>,
         pub run: std::cell::RefCell<Option<(String, String)>>,
     }
     impl Fake {
@@ -368,6 +371,7 @@ controls=["process"]
                 highest: false,
                 fail_change: false,
                 stopped: Cell::new(false),
+                on_launch: None,
                 run: Default::default(),
             }
         }
@@ -423,7 +427,11 @@ controls=["process"]
             Ok(())
         }
         fn launch(&self, _: &Home, _: &str) -> Result<()> {
-            assert!(self.highest, "外部计划任务不应直接启动程序");
+            if let Some(start) = &self.on_launch {
+                start();
+            } else {
+                assert!(self.highest, "外部计划任务不应直接启动程序");
+            }
             self.running.set(true);
             Ok(())
         }

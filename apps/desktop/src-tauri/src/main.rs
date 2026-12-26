@@ -537,6 +537,10 @@ async fn edit_categories(
     .await
 }
 #[tauri::command]
+async fn open_ui(home: State<'_, Home>, id: String) -> Result<(), String> {
+    blocking(home, move |h| api::open_ui(h, &id)).await
+}
+#[tauri::command]
 fn open_homepage(home: State<'_, Home>, id: String) -> Result<(), String> {
     let app = registry::info(&home, &id).map_err(|e| e.to_string())?;
     let raw = app
@@ -698,6 +702,7 @@ fn main() {
             set_tags,
             edit_categories,
             open_homepage,
+            open_ui,
             list,
             detail,
             launch,

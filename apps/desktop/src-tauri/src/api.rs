@@ -24,6 +24,7 @@ pub struct AppView {
     pub version: String,
     pub description: String,
     pub category: Option<String>,
+    pub ui: bool,
     pub homepage: Option<String>,
     pub tags: Vec<String>,
     pub source: &'static str,
@@ -39,12 +40,20 @@ fn summary(home: &Home, manifest: Manifest) -> Result<AppView, registry::Error> 
         version: manifest.version,
         description: manifest.description,
         category: manifest.category,
+        ui: manifest.ui.is_some(),
         homepage: manifest.homepage,
         tags: manifest.tags,
         source: manifest.source.kind(),
         running: state.is_running(),
         external: state.is_external(),
     })
+}
+
+pub fn open_ui(home: &Home, id: &str) -> Result<(), String> {
+    aineo_core::ui::open(home, id, |url| {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())
 }
 
 pub fn list(home: &Home) -> ListView {

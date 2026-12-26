@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  groupSettings, groupSummary, isExpanded, type Setting, type Toggle,
   takeoverMessage, displayValue, parseValue, sections, shouldRestart, toggleState, validBackupKeep,
 } from "./settings";
 
@@ -66,4 +67,66 @@ it("需要接管时显示按钮", () => {
   // 场景：只在 NeedsTakeover 时显示接管说明和按钮（issue #008）
   expect(takeoverMessage({ kind: "NeedsTakeover", message: "接管自启" })).toBe("接管自启");
   expect(takeoverMessage("普通错误")).toBeUndefined();
+});
+
+const item = (id: string, group: string | null = null) => ({ id, group, label: id, help: null });
+const toggle = (state: Toggle["state"], group: string | null = null): Toggle =>
+  ({ ...item("power", group), state, parts: [] });
+const setting = (kind: Setting["kind"], value: Setting["value"], group: string | null = null): Setting =>
+  ({ ...item(kind, group), kind, value, order: 0, min: null, max: null, options: [] });
+
+it("按首次出现的顺序分组", () => {
+  // 场景：先看开关、设置再看操作，同组汇合，未分组操作单独置顶，配置错误归属使用它的卡片。
+  const view = {
+    toggles: [toggle("on", "乙"), toggle("mixed")],
+    configs: [{ id: "data", path: "data.json", exists: true, error: "读取失败",
+      settings: [setting("text", null, "甲"), setting("bool", true, "乙"), setting("number", 3)] }],
+    actions: [item("reset"), item("sync", "丙"), item("check", "乙")],
+  };
+  const { actions, cards } = groupSettings(view);
+  expect(actions.map(a => a.id)).toEqual(["reset"]);
+  expect(cards.map(c => c.group)).toEqual([null, "乙", "甲", "丙"]);
+  expect(cards.map(c => c.settings.map(s => s.kind))).toEqual([["number"], ["bool"], ["text"], []]);
+  expect(cards.map(c => c.errors)).toEqual([["读取失败"], ["读取失败"], ["读取失败"], []]);
+  expect(cards[1].toggles[0].state).toBe("on");
+  expect(cards[1].actions[0].id).toBe("check");
+  expect(groupSettings({ toggles: [], configs: [], actions: [item("run")] }).cards).toEqual([]);
+});
+
+it("交错声明的设置按清单顺序分组", () => {
+  // 场景：先声明的设置属于第二个配置文件，按设置声明顺序确定分组和组内次序。
+  const config = { path: "", exists: true, error: null };
+  const { cards } = groupSettings({ actions: [], toggles: [], configs: [
+    { ...config, id: "a", settings: [{ ...setting("text", "a", "甲"), order: 1 },
+      { ...setting("text", "b", "乙"), order: 2 }] },
+    { ...config, id: "b", settings: [{ ...setting("text", "c", "乙"), order: 0 }] },
+  ] });
+  expect(cards.map(c => c.group)).toEqual(["乙", "甲"]);
+  expect(cards[0].settings.map(s => s.value)).toEqual(["c", "b"]);
+});
+
+it("收起时显示摘要", () => {
+  // 场景：布尔设置和开关合计，部分开启不算开着，非布尔项和操作单列。
+  const empty = { group: null, toggles: [], settings: [], actions: [], errors: [] };
+  expect(groupSummary(empty)).toBe("");
+  expect(groupSummary({ ...empty, toggles: [toggle("on")] })).toBe("已开启");
+  expect(groupSummary({ ...empty, settings: [setting("bool", false)] })).toBe("已关闭");
+  expect(groupSummary({ ...empty, toggles: [toggle("off"), toggle("mixed")] })).toBe("2 个都关着");
+  expect(groupSummary({ ...empty, toggles: [toggle("on")], settings: [setting("bool", true)] })).toBe("2 个都开着");
+  expect(groupSummary({ ...empty, toggles: [toggle("on"), toggle("mixed")],
+    settings: [setting("bool", true), setting("text", ""), setting("number", 4)],
+    actions: [item("run")] })).toBe("2/3 开着 · 2 项设置 · 1 个操作");
+});
+
+it("默认展开与记住展开状态", () => {
+  // 场景：首张默认展开，没有卡片则展开更多，保存的选择可覆盖默认，错误或接管提示强制展开。
+  const keys = ["settings", "group:甲"];
+  expect(isExpanded("settings", keys, {})).toBe(true);
+  expect(isExpanded("group:甲", keys, {})).toBe(false);
+  expect(isExpanded("more", keys, {})).toBe(false);
+  expect(isExpanded("more", [], {})).toBe(true);
+  expect(isExpanded("technical", [], {})).toBe(false);
+  expect(isExpanded("settings", keys, { settings: false })).toBe(false);
+  expect(isExpanded("group:甲", keys, { "group:甲": true })).toBe(true);
+  expect(isExpanded("settings", keys, { settings: false }, true)).toBe(true);
 });

@@ -6,7 +6,7 @@ import {
 
 const app: AppView = {
   id: "studio", name: "Whisper", version: "v1", description: "Audio 字幕",
-  tags: ["Voice"], source: "local", running: false, external: false,
+  tags: ["Voice"], source: "local", ui: false, running: false, external: false,
 };
 
 it("默认选中与卸载后改选", () => {

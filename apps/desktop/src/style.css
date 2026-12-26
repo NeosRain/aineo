@@ -146,12 +146,38 @@ main {
   overflow: auto; overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--line);
   padding: 16px; border-radius: 8px; box-shadow: var(--shadow);
 }
-.identity { gap: 12px; }
-.identity > div { min-width: 0; flex: 1; }
+.identity { gap: 12px; flex-wrap: wrap; }
+.identity > div { min-width: 0; flex: 1 1 110px; }
 .identity .running { color: var(--ok); }
 .shell .more { padding: 0 6px; border: none; background: var(--clear); }
-.detail > section, .preferences > section, dialog section { margin-top: 14px; }
-.detail > section > h3 { font-size: 11.5px; }
+.preferences > section, dialog section { margin-top: 14px; }
+.detail-card {
+  margin-top: 10px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px;
+}
+.identity + .detail-card, .detail > .actions { margin-top: 14px; }
+.shell button.card-title {
+  width: 100%; min-height: 36px; height: auto; padding: 8px 12px; gap: 8px;
+  justify-content: start; text-align: left; white-space: normal;
+  background: var(--clear); border: none; border-radius: 7px; font-weight: 600;
+}
+.shell button.card-title[aria-disabled=false]:hover { background: var(--hover); }
+.card-title svg { flex: none; }
+.card-title small { margin-left: auto; color: var(--fg2); font-size: 12px; font-weight: 400; text-align: right; }
+.shell button.card-title[aria-disabled=true] { cursor: default; }
+.detail-card > div > .setting-row { min-height: 38px; padding: 4px 12px; }
+.detail-card > div > .setting-row .setting-help { font-size: 11.5px; line-height: 1.3; }
+.shell .detail-card > div > p[role=alert] { margin: 0; padding: 4px 12px; }
+.card-sections { display: grid; gap: 12px; padding: 4px 12px 12px; }
+.card-sections > * { min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.detail-card .actions { padding: 8px 12px; }
+.setting-row + .actions { border-top: 1px solid var(--line); }
+.shell .actions button {
+  min-height: 28px; height: auto; max-width: 100%; padding: 4px 10px;
+  font-size: 12px; white-space: normal; overflow-wrap: anywhere;
+}
+.actions details { width: 100%; min-width: 0; }
+.actions summary { color: var(--acc); cursor: pointer; }
 dl, .panel, .preferences .setting-row {
   margin: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card2);
 }
@@ -183,8 +209,7 @@ dd.metadata { justify-content: end; }
 .setting-help { color: var(--fg2); font-size: 12px; }
 .setting-row .setting-input { width: min(48%, 210px); min-width: 0; }
 .setting-input input { min-width: 0; }
-.setting-row :is(details, [role=alert]) { width: 100%; margin-top: 0; }
-.setting-row summary { color: var(--acc); cursor: pointer; }
+.setting-row [role=alert] { width: 100%; margin-top: 0; }
 .shell :is(.setting-row,.metadata) button:not(:where(.fui-SpinButton *, .fui-Dropdown *)) {
   max-width: 100%; white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere;
 }
