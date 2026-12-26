@@ -21,6 +21,15 @@
 - 桌面后端加 `hotkeys_overview`、`hotkeys_check`、`hotkeys_assign` 三个命令，直接转给核心。页面可见时每 3 秒刷新，编辑时不打断输入。
 - 文案进 `i18n.ts`。筛选、排序、搜索、录入按键转换、键盘分组写成 `model/hotkeys.ts` 纯函数。
 
+## 两单共用的数据格式（不得自行更改）
+
+`Row` 序列化为 JSON：`app_id`、`app_name`、`id`、`label`、`group`、`combo`（标准文本或 null）、`source`（`managed` / `fixed` / `external` / `system`）、`editable`、`enabled`、`owners`（同一组合上所有已启用占用者的名字）、`conflict`、`error`，由本次的 `hotkey-owner` 再加两项：
+
+- `candidates`：外部占用的候选软件名，数组；没认出为空。其他来源为空数组。
+- `certain`：候选是否已确定。
+
+外部占用的行：`app_id`、`app_name`、`id`、`label` 都是空字符串，`combo` 有值，`editable` 为假。`check` 返回同样的 `Row`，Windows 保留的组合返回一行 `source = "system"`。`Overview` 是 `{ rows, errors: [{ folder, reason }] }`。`assign` 返回需要重启的软件 id 数组。
+
 ## 不做
 
 - 不给 aineo 自己加启动、停止软件的快捷键。

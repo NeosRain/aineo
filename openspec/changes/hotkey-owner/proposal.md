@@ -23,6 +23,21 @@
 - Windows 保留的组合标 `system`：含 Win 键的全部、F12、Alt+Tab 系列、Alt+Esc、Alt+F4、Alt+空格、Ctrl+Esc、Ctrl+Shift+Esc、Ctrl+Alt+Del。总表不列出它们，`check` 时提示「Windows 保留」。
 - `docs/integration.md` 写明能认出和认不出的情况。
 
+## 两单共用的数据格式（不得自行更改）
+
+`Row` 序列化为 JSON：`app_id`、`app_name`、`id`、`label`、`group`、`combo`（标准文本或 null）、`source`（`managed` / `fixed` / `external` / `system`）、`editable`、`enabled`、`owners`（同一组合上所有已启用占用者的名字）、`conflict`、`error`，由本次的 `hotkey-owner` 再加两项：
+
+- `candidates`：外部占用的候选软件名，数组；没认出为空。其他来源为空数组。
+- `certain`：候选是否已确定。
+
+外部占用的行：`app_id`、`app_name`、`id`、`label` 都是空字符串，`combo` 有值，`editable` 为假。`check` 返回同样的 `Row`，Windows 保留的组合返回一行 `source = "system"`。`Overview` 是 `{ rows, errors: [{ folder, reason }] }`。`assign` 返回需要重启的软件 id 数组。
+
+## 现有代码要改的地方
+
+- `hotkeys.rs` 的 `External.owner: String` 换成 `candidates` 和 `certain`，`resolve_conflicts` 里外部占用者未知时也要算一个占用者，但不把空名字放进 `owners`。
+- `overview` 目前没用 `host`，现在用它判断软件是否在运行。系统探测和进程表要能在测试里换成假的，测试不碰真实快捷键和进程（场景 10 除外）。
+- `assign` 已拒绝清空外部和系统占用，保持不变；目标组合是 Windows 保留时仍允许保存，由界面提醒。
+
 ## 不做
 
 - 不注入其他进程，不装全局钩子，不模拟按键。
