@@ -1,3 +1,5 @@
+mod hold;
+
 use super::{Home, api, blocking, prefs, registry, toggle::SystemHost};
 use aineo_core::tray::{self, Entry, Item, ItemKind, TrayApp};
 use std::{
@@ -92,6 +94,22 @@ enum Command {
     Detail,
 }
 type Commands = HashMap<MenuId, (String, Command)>;
+
+#[derive(Default)]
+struct CommandHistory {
+    current: Commands,
+    previous: Commands,
+}
+
+impl CommandHistory {
+    fn replace(&mut self, commands: Commands) {
+        self.previous = std::mem::replace(&mut self.current, commands);
+    }
+
+    fn get(&self, id: &MenuId) -> Option<&(String, Command)> {
+        self.current.get(id).or_else(|| self.previous.get(id))
+    }
+}
 
 fn update_count(home: &Home) -> usize {
     match aineo_core::updates::cached(home) {
@@ -208,9 +226,16 @@ fn native_menu(
     Ok((menu, commands, tooltip))
 }
 
+struct MenuUpdate {
+    rev: usize,
+    model: Vec<TrayApp>,
+    updates: usize,
+}
+
 #[derive(Default)]
 struct TrayState {
-    commands: Mutex<Commands>,
+    hold: Mutex<hold::Hold<MenuUpdate>>,
+    commands: Mutex<CommandHistory>,
     revision: AtomicUsize,
 }
 
@@ -224,28 +249,88 @@ pub(super) fn refresh(app: &AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         let model = tray::menu(&app.state::<Home>());
         let updates = update_count(&app.state::<Home>());
-        let handle = app.clone();
-        if let Err(e) = app.run_on_main_thread(move || {
-            let state = handle.state::<TrayState>();
-            if state.revision.load(Ordering::Relaxed) != rev {
-                return;
-            }
-            let Some(icon) = handle.tray_by_id("aineo") else {
-                return;
-            };
-            let result =
-                native_menu(&handle, model, updates).and_then(|(menu, commands, tooltip)| {
-                    icon.set_menu(Some(menu))?;
-                    *state.commands.lock().expect("托盘菜单锁损坏") = commands;
-                    icon.set_tooltip(Some(tooltip))
-                });
-            if let Err(e) = result {
-                report(&handle, e);
+        queue_update(
+            app,
+            MenuUpdate {
+                rev,
+                model,
+                updates,
+            },
+        );
+    });
+}
+
+fn queue_update(app: AppHandle, update: MenuUpdate) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        let ready = handle
+            .state::<TrayState>()
+            .hold
+            .lock()
+            .expect("托盘菜单锁损坏")
+            .offer(update);
+        if let Some(update) = ready {
+            apply_update(&handle, update);
+        }
+    }) {
+        report(&app, e);
+    }
+}
+
+/// 只在主线程、菜单关着时调用。
+fn apply_update(app: &AppHandle, update: MenuUpdate) {
+    let state = app.state::<TrayState>();
+    if state.revision.load(Ordering::Relaxed) != update.rev {
+        return;
+    }
+    let Some(icon) = app.tray_by_id("aineo") else {
+        return;
+    };
+    let result =
+        native_menu(app, update.model, update.updates).and_then(|(menu, commands, tooltip)| {
+            icon.set_menu(Some(menu))?;
+            state
+                .commands
+                .lock()
+                .expect("托盘菜单锁损坏")
+                .replace(commands);
+            icon.set_tooltip(Some(tooltip))
+        });
+    if let Err(e) = result {
+        report(app, e);
+    }
+}
+
+fn show_menu(icon: &tauri::tray::TrayIcon) {
+    let app = icon.app_handle();
+    app.state::<TrayState>()
+        .hold
+        .lock()
+        .expect("托盘菜单锁损坏")
+        .open();
+    let result = icon.show_menu();
+    // 菜单开着时积压的刷新，会在这里返回后先于点击消息（WM_COMMAND）执行，
+    // 所以不能马上标记关闭。从别的线程排队，才会落在点击消息后面。
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.clone();
+        if let Err(e) = handle.run_on_main_thread(move || {
+            let pending = app
+                .state::<TrayState>()
+                .hold
+                .lock()
+                .expect("托盘菜单锁损坏")
+                .close();
+            if let Some(update) = pending {
+                apply_update(&app, update);
             }
         }) {
-            report(&app, e);
+            report(&handle, e);
         }
     });
+    if let Err(e) = result {
+        report(app, e);
+    }
 }
 
 fn execute(app: &AppHandle, id: &str, cmd: Command) -> Result<(), String> {
@@ -326,18 +411,27 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         update_count(&app.state::<Home>()),
     )?;
     app.manage(TrayState {
-        commands: Mutex::new(commands),
+        commands: Mutex::new(CommandHistory {
+            current: commands,
+            ..Default::default()
+        }),
         ..Default::default()
     });
     let icon = TrayIconBuilder::with_id("aineo")
         .icon(app.default_window_icon().ok_or("缺少 aineo 图标")?.clone())
         .menu(&menu)
         .show_menu_on_left_click(false)
+        .show_menu_on_right_click(false)
         .on_menu_event(clicked)
         .on_tray_icon_event(|icon, event| {
             let app = icon.app_handle();
             match event {
                 TrayIconEvent::Enter { .. } => refresh(app),
+                TrayIconEvent::Click {
+                    button: MouseButton::Right,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } => show_menu(icon),
                 TrayIconEvent::Click {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
@@ -360,4 +454,31 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         show(app.handle())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 换菜单后旧菜单的点击仍有效() {
+        // 场景：点完菜单项随即换菜单，迟到的点击仍对应原软件和原命令（issue #020）
+        let mut commands = CommandHistory::default();
+        commands.replace(Commands::from([(
+            MenuId::new("old"),
+            ("a".into(), Command::Launch),
+        )]));
+        commands.replace(Commands::from([(
+            MenuId::new("new"),
+            ("b".into(), Command::Stop),
+        )]));
+        assert!(
+            matches!(commands.get(&MenuId::new("old")), Some((id, Command::Launch)) if id == "a")
+        );
+        assert!(
+            matches!(commands.get(&MenuId::new("new")), Some((id, Command::Stop)) if id == "b")
+        );
+        commands.replace(Commands::new());
+        assert!(commands.get(&MenuId::new("old")).is_none());
+    }
 }
