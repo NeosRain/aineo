@@ -1,5 +1,7 @@
-//! 不让 aineo 启动的软件拿到调用方的句柄。整个仓库只有这个 crate 允许 unsafe。
+//! 不让 aineo 启动的软件拿到调用方的句柄，并提供全局快捷键占用探测。
+//! 整个仓库只有这个 crate 允许 unsafe。
 use std::io;
+pub mod hotkey;
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{

@@ -695,6 +695,15 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                         .as_deref()
                         .map(|error| format!("  {error}"))
                         .unwrap_or_default();
+                    if row.source == hotkeys::Source::External {
+                        let owner = match (row.candidates.as_slice(), row.certain) {
+                            ([], _) => "占用者未知".into(),
+                            (names, true) => names.join("、"),
+                            (names, false) => format!("可能是 {}", names.join(" 或 ")),
+                        };
+                        println!("{owner}  {combo}  {source}  {editable}{conflict}");
+                        continue;
+                    }
                     println!(
                         "{}  {}  {}  {}  {source}  {editable}{enabled}{conflict}{error}",
                         row.app_name, row.label, combo, row.id
