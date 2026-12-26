@@ -1,6 +1,6 @@
 # 在 Windows 上安装 aineo
 
-适用于 Windows x64。首次发布后可从 GitHub 安装。请使用普通用户的 PowerShell，先[查看安装脚本](https://github.com/NeosRain/aineo/blob/main/install.ps1)，确认信任仓库、脚本和 Release 后再执行。
+适用于 Windows x64。请使用普通用户的 PowerShell，先[查看安装脚本](https://github.com/NeosRain/aineo/blob/main/install.ps1)，确认信任仓库、脚本和 Release 后再执行。
 
 ## 一行安装
 
