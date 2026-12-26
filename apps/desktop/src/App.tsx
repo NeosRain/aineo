@@ -20,7 +20,10 @@ import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
 import { Detail, Icon, type Action } from "./Detail";
-import { filterApps, groupByCategory, groupByTags, iconButtonProps, listStatus, pickSelected, type AppView } from "./model/apps";
+import { SettingsSync } from "./SettingsRows";
+import { SearchResults, useSearchSettings } from "./SearchResults";
+import { changeQuery, choose, searchLibrary, type SearchState } from "./model/search";
+import { iconButtonProps, listStatus, type AppView } from "./model/apps";
 import { resultMessage, updateTarget, type UpdateReport, type UpdateResult } from "./model/updates";
 import { t } from "./i18n";
 import "./style.css";
@@ -210,11 +213,20 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [page, setPage] = useState<Page>("library");
   const categories = prefs?.categories ?? [];
   const [byTags, setByTags] = useState(false);
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<SearchState>({ query: "", current: null });
+  const { query, current } = search;
+  function setQuery(value: string) {
+    setSearch(old => changeQuery(old, value));
+  }
+  function select(id: string | null) {
+    setSearch(old => ({ query: old.query, current: id }));
+  }
+  function pick(id: string | null, detail = false) {
+    setSearch(old => choose(old, id, detail));
+  }
   const [view, setView] = useState<ListView>();
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [current, select] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<Record<string, Parameters<Action>[1]>>({});
   const [revision, refresh] = useState(0);
@@ -343,7 +355,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     return () => { active = false; clearTimeout(timer); };
   }, [revision, page]);
 
-  const act: Action = async (app, action) => {
+  const perform: Action = async (app, action) => {
     const remove = action === "uninstall" || action === "purge";
     // 打开界面最多等 30 秒，只锁住当前软件，其他软件照常可用。
     setBusy(old => ({ ...old, [app.id]: action }));
@@ -359,21 +371,30 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
       }
       if (remove) setView(old => old && { ...old, apps: old.apps.filter(item => item.id !== app.id) });
       notify(app.name + " · " + (result === false ? t("latest") : t(action) + t("done")));
+      return true;
     } catch (e) {
       notify(t(action) + t("failure") + " · " + String(e));
+      return false;
     } finally {
       setBusy(({ [app.id]: _, ...rest }) => rest);
       refresh(n => n + 1);
     }
   };
 
-  const filtered = filterApps(view?.apps ?? [], query);
-  const groups = byTags ? groupByTags(filtered) : groupByCategory(filtered, categories);
-  const visible = groups.flatMap(group => group.apps);
-  const selected = pickSelected(visible, current);
+  const apps = view?.apps ?? [];
+  const searching = !!query.trim();
+  const settings = useSearchSettings(apps, searching && page === "library", revision);
+  const results = searchLibrary(apps, settings.data, search, categories, byTags);
+  const { groups, selected, counts, kind, total } = results;
   useEffect(() => {
-    if (view && prefs && page === "library") select(selected);
-  }, [prefs, page, selected, view]);
+    if (view && prefs && page === "library" && !searching && current !== selected) select(selected);
+  }, [prefs, page, selected, view, searching, current]);
+
+  const act: Action = async (app, action) => {
+    const success = await perform(app, action);
+    if (action === "restart") settings.restarted(app.id, success);
+    return success;
+  };
 
   return <div className="shell">
     <Titlebar notify={notify}/>
@@ -404,37 +425,51 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
           notify(message);
         }}/> : <>
         <div className="sidebar">
-          <div className="search"><Search16Regular/><input type="search" placeholder={t("search")}
-            aria-label={t("search")} value={query} onChange={e => setQuery(e.target.value)}/>
-            <button {...iconButtonProps("byTags")} aria-pressed={byTags}
-              onClick={() => setByTags(!byTags)}><Tag16Regular/></button>
+          <div className="search"><Search16Regular/><input type="search" placeholder={t("searchLibrary")}
+            aria-label={t("searchLibrary")} value={query} onChange={e => setQuery(e.target.value)}/>
+            {!total && <button {...iconButtonProps("byTags")} aria-pressed={byTags}
+              onClick={() => setByTags(!byTags)}><Tag16Regular/></button>}
           </div>
           <div className="groups">
             {loadError && <p role="alert">{loadError}</p>}
             {error && <p role="alert">{error}</p>}
             {view?.errors.map(({ folder, reason }) => <p role="alert" key={folder}>{folder} · {reason}</p>)}
+            {total > 0 && <button className="item" aria-current={kind === "all"} onClick={() => pick(null)}>
+              <span className="icon all-results" aria-hidden><Search16Regular/></span>
+              <span className="summary"><strong>{t("allResults")}</strong><small>{results.summary}</small></span>
+            </button>}
             {groups.map(({ tag, apps }, i) => <section key={i + tag}>
-              <h3>{tag}</h3>
+              {!total && <h3>{tag}</h3>}
               {apps.map(app => <button key={app.id} className="item" aria-current={selected === app.id}
-                onClick={() => select(app.id)} title={app.name}>
+                onClick={() => pick(app.id)} title={app.name}>
                 <Icon app={app}/>
                 <span className="summary">
                   <strong>{app.name}</strong>
-                  <small className={app.running ? "running" : undefined}>{listStatus(app)}</small>
+                  {counts.has(app.id) ? <small>{t("matchCount").replace("{n}", String(counts.get(app.id)))}</small>
+                    : <small className={app.running ? "running" : undefined}>{listStatus(app)}</small>}
                 </span>
                 {app.source === "github-release" && updateTarget(report?.apps ?? [], app.id, app.version) &&
                   <Badge size="small" appearance="tint" color="brand">{t("updateAvailable")}</Badge>}
               </button>)}
             </section>)}
+            {!total && kind === "detail" && results.errors.map(({ app, message }) =>
+              <p key={app.id} role="alert">{app.name} · {message}</p>)}
           </div>
           <button onClick={() => setAdding(true)}><Add20Regular/>{t("add")}</button>
         </div>
-        {selected ? <Detail updates={report?.apps ?? []} showActivity={() => { setActivityApp(selected); setPage("agent"); }}
-          takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
-          key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
-          opening={busy[selected] === "open_ui"}
-          revision={revision} busy={selected in busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
-          {t(!view ? "loading" : query ? "none" : "empty")}</div>}
+        <SettingsSync value={settings.sync}>
+          {kind === "all" || kind === "matches" || (kind === "empty" && results.errors.length > 0) ?
+            <SearchResults view={results} open={id => pick(id, true)} busy={busy} notify={notify}
+              takeover={takeover} setTakeover={setTakeover}
+              pending={settings.pending} restart={app => act(app, "restart")}/>
+            : kind === "detail" && selected ?
+              <Detail updates={report?.apps ?? []} showActivity={() => { setActivityApp(selected); setPage("agent"); }}
+                takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
+                key={selected} id={selected} act={act} running={apps.find(app => app.id === selected)?.running}
+                opening={busy[selected] === "open_ui"} revision={revision} busy={selected in busy} notify={notify}/>
+            : !error && <div className="empty"><Library20Regular/>
+              {t(!view || kind === "loading" ? "loading" : searching ? "noSearchResults" : "empty")}</div>}
+        </SettingsSync>
       </>}
     </main>
     {dropped !== undefined && <ProfileImport text={dropped} close={() => setDropped(undefined)}

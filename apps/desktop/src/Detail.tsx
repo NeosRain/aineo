@@ -18,7 +18,7 @@ import { AppApi } from "./AppApi";
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
 
 type Removal = "uninstall" | "purge";
-export type Action = (app: AppView, action: "open_ui" | "launch" | "stop" | "restart" | "update" | Removal) => void;
+export type Action = (app: AppView, action: "open_ui" | "launch" | "stop" | "restart" | "update" | Removal) => Promise<boolean>;
 type AppDetail = AppView & {
   tray: boolean; dir: string; program: string; args: string[]; cwd: string; logs: string[];
   source_location: { Url: string } | { Folder: string };
