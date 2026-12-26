@@ -35,7 +35,6 @@ pub enum Entry {
 #[derive(Serialize)]
 pub struct Item {
     pub label: String,
-    pub enabled: bool,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -104,23 +103,15 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
         if !running && m.ui.is_none() && m.toggle.is_empty() && m.action.is_empty() {
             continue;
         }
-        let adapted = m.tray;
-        let name = if adapted {
-            m.name
-        } else {
-            format!("{}（未适配）", m.name)
-        };
         let mut items = Vec::new();
         if m.ui.is_some() {
             items.push(Entry::Item(Item {
                 label: "打开界面".into(),
-                enabled: true,
                 kind: ItemKind::OpenUi,
             }));
         }
         items.push(Entry::Item(Item {
             label: if running { "停止" } else { "启动" }.into(),
-            enabled: true,
             kind: if running {
                 ItemKind::Stop
             } else {
@@ -128,18 +119,17 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
             },
         }));
         match settings::describe_with_host(home, host, &id) {
-            Ok(view) => append_features(&mut items, view, adapted, &id),
+            Ok(view) => append_features(&mut items, view, &id),
             Err(e) => eprintln!("无法读取软件「{id}」的托盘功能：{e}"),
         }
         items.push(Entry::Item(Item {
             label: "打开详情".into(),
-            enabled: true,
             kind: ItemKind::Detail,
         }));
         apps.push(TrayApp {
             id,
-            name,
-            adapted,
+            name: m.name,
+            adapted: m.tray,
             running,
             items,
         });
@@ -147,17 +137,10 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
     apps
 }
 
-fn append_features(items: &mut Vec<Entry>, view: settings::AppSettings, enabled: bool, id: &str) {
+fn append_features(items: &mut Vec<Entry>, view: settings::AppSettings, id: &str) {
     let mut features = Vec::new();
     let mut add = |group, label, kind| {
-        features.push((
-            group,
-            Item {
-                label,
-                kind,
-                enabled,
-            },
-        ));
+        features.push((group, Item { label, kind }));
     };
     for t in view.toggles {
         for e in t.parts.iter().filter_map(|p| p.error.as_ref()) {

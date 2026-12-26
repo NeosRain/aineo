@@ -111,20 +111,17 @@ fn append_item(
     commands: &mut Commands,
 ) -> tauri::Result<()> {
     let label = item.label.replace('&', "&&");
-    let enabled = item.enabled;
     let mut bind = |id: &MenuId, cmd| {
-        if enabled {
-            commands.insert(id.clone(), (software_id.to_owned(), cmd));
-        }
+        commands.insert(id.clone(), (software_id.to_owned(), cmd));
     };
     match item.kind {
         ItemKind::Select { key, options } => {
-            let choices = Submenu::new(app, label, enabled)?;
+            let choices = Submenu::new(app, label, true)?;
             for o in options {
                 let child = CheckMenuItem::new(
                     app,
                     o.label.replace('&', "&&"),
-                    enabled,
+                    true,
                     o.checked,
                     None::<&str>,
                 )?;
@@ -149,11 +146,11 @@ fn append_item(
                 ItemKind::Select { .. } => unreachable!(),
             };
             if let Some(checked) = check {
-                let child = CheckMenuItem::new(app, label, enabled, checked, None::<&str>)?;
+                let child = CheckMenuItem::new(app, label, true, checked, None::<&str>)?;
                 bind(child.id(), cmd);
                 sub.append(&child)?;
             } else {
-                let child = MenuItem::new(app, label, enabled, None::<&str>)?;
+                let child = MenuItem::new(app, label, true, None::<&str>)?;
                 bind(child.id(), cmd);
                 sub.append(&child)?;
             }
@@ -253,16 +250,6 @@ pub(super) fn refresh(app: &AppHandle) {
 
 fn execute(app: &AppHandle, id: &str, cmd: Command) -> Result<(), String> {
     let home = app.state::<Home>();
-    if !matches!(
-        cmd,
-        Command::OpenUi | Command::Launch | Command::Stop | Command::Detail
-    ) && !registry::info(&home, id)
-        .map_err(|e| e.to_string())?
-        .manifest
-        .tray
-    {
-        return Err(format!("软件「{id}」未适配托盘托管"));
-    }
     match cmd {
         Command::OpenUi => api::open_ui(&home, id)?,
         Command::Launch => api::launch(&home, id)?,

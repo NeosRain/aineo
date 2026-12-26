@@ -124,7 +124,7 @@ fn 目录校验() {
 
 #[test]
 fn 打印托盘菜单() {
-    // 场景：CLI 打印托盘模型，未适配软件的操作禁用
+    // 场景：CLI 打印托盘模型，未适配软件显示原名，操作没有禁用标记
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("apps/demo");
     fs::create_dir_all(&dir).unwrap();
@@ -136,8 +136,10 @@ fn 打印托盘菜单() {
         String::from_utf8_lossy(&output.stderr)
     );
     let menu: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(menu[0]["name"], "样例（未适配）");
-    assert_eq!(menu[0]["items"][1]["enabled"], false);
+    assert_eq!(menu[0]["name"], "样例");
+    let action = &menu[0]["items"][1];
+    assert_eq!(action["kind"], "action");
+    assert!(action.get("enabled").is_none());
 }
 #[test]
 fn 设置主题偏好() {
