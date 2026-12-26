@@ -66,7 +66,7 @@ fn program(app: &App, process: Option<&str>) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn process_target(app: &App, host: &dyn Host, t: &Toggle) -> Result<(PathBuf, Vec<Candidate>)> {
+pub(crate) fn process_spec(app: &App, t: &Toggle) -> Result<(PathBuf, Vec<String>)> {
     let resolve = |process| -> Result<PathBuf> {
         let path = program(app, process)?;
         if path.try_exists().map_err(registry::io_error(&path))? {
@@ -76,19 +76,21 @@ fn process_target(app: &App, host: &dyn Host, t: &Toggle) -> Result<(PathBuf, Ve
         }
     };
     let exe = resolve(t.process.as_deref())?;
-    let expanded;
-    let args: &[String] = if let Some(args) = &t.process_args {
-        expanded = args
-            .iter()
+    let args = if let Some(args) = &t.process_args {
+        args.iter()
             .map(|a| settings::expand(&app.dir, a))
-            .collect::<Result<Vec<_>>>()?;
-        &expanded
+            .collect::<Result<Vec<_>>>()?
     } else if t.process.is_none() || matching::same_path(&exe, &resolve(None)?) {
-        &app.manifest.run.args
+        app.manifest.run.args.clone()
     } else {
-        &[]
+        vec![]
     };
-    let found = matching::processes(app, host, &exe, args, true)?;
+    Ok((exe, args))
+}
+
+fn process_target(app: &App, host: &dyn Host, t: &Toggle) -> Result<(PathBuf, Vec<Candidate>)> {
+    let (exe, args) = process_spec(app, t)?;
+    let found = matching::processes(app, host, &exe, &args, true)?;
     Ok((exe, found))
 }
 
@@ -545,6 +547,7 @@ controls=["process"]
         denied: bool,
         highest: bool,
         fail_change: bool,
+        pub missing_task: bool,
         stopped: Cell<bool>,
         pub on_launch: Option<Box<dyn Fn()>>,
         pub run: RefCell<Option<(String, String)>>,
@@ -562,6 +565,7 @@ controls=["process"]
                 denied,
                 highest: false,
                 fail_change: false,
+                missing_task: false,
                 stopped: Cell::new(false),
                 on_launch: None,
                 run: Default::default(),
@@ -606,7 +610,12 @@ controls=["process"]
         fn can_change_task(&self, _: &str) -> Result<bool> {
             Ok(!self.highest)
         }
-        fn enabled(&self, _: &Autostart) -> Result<bool> {
+        fn enabled(&self, source: &Autostart) -> Result<bool> {
+            if self.missing_task
+                && let Autostart::Schtask(name) = source
+            {
+                return Err(invalid(Path::new(name), "计划任务不存在\n所在位置 行:1"));
+            }
             Ok(self.enabled.get())
         }
         fn enable(&self, source: &Autostart, on: bool, command: &str) -> Result<()> {

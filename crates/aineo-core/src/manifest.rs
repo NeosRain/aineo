@@ -151,8 +151,16 @@ impl Ui {
 
 impl Manifest {
     pub(crate) fn parse(text: &str, folder: &str) -> Result<Self, String> {
-        let manifest: Self =
-            toml::from_str(text).map_err(|e| format!("清单格式错误：{}", e.message()))?;
+        let manifest: Self = toml::from_str(text).map_err(|e| {
+            let position = e.span().map_or_else(String::new, |span| {
+                let line = 1 + text.as_bytes()[..span.start]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count();
+                format!("第 {line} 行，")
+            });
+            format!("清单格式错误：{position}{}", e.message())
+        })?;
         manifest.checked(folder)
     }
 

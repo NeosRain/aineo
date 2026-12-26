@@ -154,7 +154,7 @@ impl Yaml {
         })
     }
 
-    fn scalar(&self, key: &str) -> Option<&Scalar> {
+    fn node(&self, key: &str) -> Option<&Node> {
         let mut node = self.nodes.first()?;
         for part in key.split('.') {
             let index = match node {
@@ -166,10 +166,21 @@ impl Yaml {
             };
             node = &self.nodes[*index];
         }
-        match node {
+        Some(node)
+    }
+
+    fn scalar(&self, key: &str) -> Option<&Scalar> {
+        match self.node(key)? {
             Node::Scalar(s) => Some(s),
             _ => None,
         }
+    }
+
+    pub(super) fn lookup(&self, key: &str) -> Option<Result<Value, &'static str>> {
+        Some(match self.node(key)? {
+            Node::Scalar(s) => Ok(s.value.clone()),
+            _ => Err("不是可读取的 YAML 标量"),
+        })
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
