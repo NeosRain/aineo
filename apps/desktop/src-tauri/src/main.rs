@@ -645,6 +645,7 @@ fn main() {
             if let Err(e) = aineo_core::setup::ensure_protocol(&exe) {
                 eprintln!("登记 aineo 链接失败：{e}");
             }
+            aineo_core::hotkeys::watch(app.state::<Home>().inner().clone());
             tray::setup(app)
         })
         .on_window_event(window_event)

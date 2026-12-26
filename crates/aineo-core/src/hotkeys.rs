@@ -1,4 +1,6 @@
 //! 全局快捷键：按键组合标准化、三种配置写法转换、冲突汇总与改写。
+pub mod owner;
+mod system;
 use crate::{
     home::Home,
     manifest::{HotkeyFormat, Kind, Setting},
@@ -8,8 +10,9 @@ use crate::{
     toggle::Host,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::{fmt, str::FromStr};
+use system::SystemProbe;
 
 const LETTERS: [&str; 26] = [
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
@@ -596,7 +599,8 @@ pub enum Source {
 pub struct External {
     pub combo: Combo,
     pub source: Source,
-    pub owner: String,
+    pub candidates: Vec<String>,
+    pub certain: bool,
     pub label: String,
 }
 
@@ -614,6 +618,10 @@ pub struct Row {
     pub owners: Vec<String>,
     pub conflict: bool,
     pub error: Option<String>,
+    pub candidates: Vec<String>,
+    pub certain: bool,
+    /// 这个功能能否同时设多组快捷键。
+    pub multiple: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -826,11 +834,55 @@ fn enabled_by(app: &App, id: Option<&str>) -> std::result::Result<bool, String> 
         .unwrap_or(false))
 }
 
+/// Windows 保留的组合：含 Win 键的全部、F12、Alt+Tab 系列、Alt+Esc、Alt+F4、
+/// Alt+空格、Ctrl+Esc、Ctrl+Shift+Esc、Ctrl+Alt+Del。加了别的修饰键的（如 Shift+F12、
+/// Ctrl+Alt+空格）软件可以正常注册，不算保留。
+pub fn is_system_reserved(combo: Combo) -> bool {
+    let held = (combo.ctrl(), combo.alt(), combo.shift());
+    combo.win()
+        || match combo.vk() {
+            0x7B => held == (false, false, false),
+            0x09 => combo.alt(),
+            0x1B => combo.alt() != combo.ctrl(),
+            0x73 | 0x20 => held == (false, true, false),
+            0x2E => held == (true, true, false),
+            _ => false,
+        }
+}
+
+/// 探测占用的组合全集：aineo 支持的所有非 Windows 保留组合。
+pub(crate) fn scan_combos() -> Vec<Combo> {
+    let mut vks = BTreeSet::new();
+    vks.extend(0x41u8..=0x5A);
+    vks.extend(0x30u8..=0x39);
+    vks.extend(0x70u8..=0x87);
+    vks.extend(0x60u8..=0x69);
+    for key in NAMED_KEYS {
+        vks.insert(key.vk);
+    }
+    let mut combos = Vec::new();
+    for modifiers in 0..=0x0007u32 {
+        for &vk in &vks {
+            if let Some(combo) = Combo::from_win32(modifiers, vk)
+                && !is_system_reserved(combo)
+            {
+                combos.push(combo);
+            }
+        }
+    }
+    combos
+}
+
+pub(crate) trait Probe {
+    fn occupied(&self, combos: &[Combo]) -> std::result::Result<BTreeSet<Combo>, String>;
+    fn processes(&self) -> std::result::Result<Vec<owner::Process>, String>;
+}
+
 pub fn resolve_conflicts(mut rows: Vec<Row>, external: &[External]) -> Vec<Row> {
     rows.extend(external.iter().map(|item| Row {
-        app_id: item.owner.clone(),
-        app_name: item.owner.clone(),
-        id: item.owner.clone(),
+        app_id: String::new(),
+        app_name: String::new(),
+        id: String::new(),
         label: item.label.clone(),
         group: None,
         combo: Some(item.combo),
@@ -840,21 +892,44 @@ pub fn resolve_conflicts(mut rows: Vec<Row>, external: &[External]) -> Vec<Row> 
         owners: vec![],
         conflict: false,
         error: None,
+        candidates: item.candidates.clone(),
+        certain: item.certain,
+        multiple: false,
     }));
-    let mut groups: HashMap<Combo, Vec<String>> = HashMap::new();
+    let mut groups: HashMap<Combo, (Vec<String>, usize)> = HashMap::new();
     for row in &rows {
         if row.enabled
             && let Some(combo) = row.combo
         {
-            groups.entry(combo).or_default().push(row.app_name.clone());
+            let entry = groups.entry(combo).or_default();
+            entry.1 += 1;
+            match row.source {
+                Source::Managed | Source::Fixed => {
+                    if !row.app_name.is_empty() {
+                        entry.0.push(row.app_name.clone());
+                    }
+                }
+                Source::External => {
+                    for name in &row.candidates {
+                        if !name.is_empty() && !entry.0.contains(name) {
+                            entry.0.push(name.clone());
+                        }
+                    }
+                }
+                Source::System => {
+                    if !row.label.is_empty() && !entry.0.contains(&row.label) {
+                        entry.0.push(row.label.clone());
+                    }
+                }
+            }
         }
     }
     for row in &mut rows {
         if let Some(combo) = row.combo
-            && let Some(names) = groups.get(&combo)
+            && let Some((names, count)) = groups.get(&combo)
         {
             row.owners = names.clone();
-            row.conflict = row.enabled && names.len() >= 2;
+            row.conflict = row.enabled && *count >= 2;
         } else {
             row.owners.clear();
             row.conflict = false;
@@ -865,129 +940,233 @@ pub fn resolve_conflicts(mut rows: Vec<Row>, external: &[External]) -> Vec<Row> 
     rows
 }
 
-pub fn overview(home: &Home, _host: &dyn Host) -> Overview {
+fn build_rows(app: &App) -> std::result::Result<Vec<Row>, String> {
+    let mut app_rows = Vec::new();
+    for s in app
+        .manifest
+        .setting
+        .iter()
+        .filter(|s| s.kind == Kind::Hotkey)
+    {
+        let enabled = enabled_by(app, s.enabled_by.as_deref())?;
+        let multiple = s.hotkey_format() == HotkeyFormat::PortableList;
+        let result = setting_combos(app, s)?;
+        match result {
+            Err(reason) => app_rows.push(Row {
+                app_id: app.manifest.id.clone(),
+                app_name: app.manifest.name.clone(),
+                id: s.id.clone(),
+                label: s.label.clone(),
+                group: s.group.clone(),
+                combo: None,
+                source: Source::Managed,
+                editable: false,
+                enabled,
+                owners: vec![],
+                conflict: false,
+                error: Some(reason),
+                candidates: vec![],
+                certain: false,
+                multiple,
+            }),
+            Ok(combos) if combos.is_empty() => app_rows.push(Row {
+                app_id: app.manifest.id.clone(),
+                app_name: app.manifest.name.clone(),
+                id: s.id.clone(),
+                label: s.label.clone(),
+                group: s.group.clone(),
+                combo: None,
+                source: Source::Managed,
+                editable: true,
+                enabled,
+                owners: vec![],
+                conflict: false,
+                error: None,
+                candidates: vec![],
+                certain: false,
+                multiple,
+            }),
+            Ok(combos) => {
+                for combo in combos {
+                    app_rows.push(Row {
+                        app_id: app.manifest.id.clone(),
+                        app_name: app.manifest.name.clone(),
+                        id: s.id.clone(),
+                        label: s.label.clone(),
+                        group: s.group.clone(),
+                        combo: Some(combo),
+                        source: Source::Managed,
+                        editable: true,
+                        enabled,
+                        owners: vec![],
+                        conflict: false,
+                        error: None,
+                        candidates: vec![],
+                        certain: false,
+                        multiple,
+                    });
+                }
+            }
+        }
+    }
+    for h in &app.manifest.hotkey {
+        let enabled = enabled_by(app, h.enabled_by.as_deref())?;
+        let combo = Combo::parse(&h.keys).map_err(|reason| {
+            format!(
+                "软件「{}」固定快捷键「{}」按键写法无效：{reason}",
+                app.manifest.name, h.id
+            )
+        })?;
+        app_rows.push(Row {
+            app_id: app.manifest.id.clone(),
+            app_name: app.manifest.name.clone(),
+            id: h.id.clone(),
+            label: h.label.clone(),
+            group: h.group.clone(),
+            combo: Some(combo),
+            source: Source::Fixed,
+            editable: false,
+            enabled,
+            owners: vec![],
+            conflict: false,
+            error: None,
+            candidates: vec![],
+            certain: false,
+            multiple: false,
+        });
+    }
+    Ok(app_rows)
+}
+
+pub fn overview(home: &Home, host: &dyn Host) -> Overview {
+    overview_with(home, host, &SystemProbe)
+}
+
+/// 桌面启动后启动后台线程：每 2 秒看进程表，有软件启停时及之后 10 秒内扫描，
+/// 平时每 30 秒扫一次。出错记日志，不弹窗，不退出线程。
+pub fn watch(home: Home) {
+    system::watch(home);
+}
+
+pub(crate) fn overview_with(home: &Home, host: &dyn Host, probe: &dyn Probe) -> Overview {
     let scan = registry::scan(home);
     let mut errors = scan.errors;
     let mut rows = Vec::new();
+    let mut running: HashMap<String, bool> = HashMap::new();
+    let mut running_programs: Vec<(String, String)> = Vec::new();
     for app in scan.apps {
-        let mut app_rows = Vec::new();
-        let mut failed = None;
-        for s in app
-            .manifest
-            .setting
-            .iter()
-            .filter(|s| s.kind == Kind::Hotkey)
-        {
-            let enabled = match enabled_by(&app, s.enabled_by.as_deref()) {
-                Ok(value) => value,
-                Err(reason) => {
-                    failed = Some(reason);
-                    break;
-                }
-            };
-            let result = match setting_combos(&app, s) {
-                Ok(result) => result,
-                Err(reason) => {
-                    failed = Some(reason);
-                    break;
-                }
-            };
-            match result {
-                Err(reason) => app_rows.push(Row {
-                    app_id: app.manifest.id.clone(),
-                    app_name: app.manifest.name.clone(),
-                    id: s.id.clone(),
-                    label: s.label.clone(),
-                    group: s.group.clone(),
-                    combo: None,
-                    source: Source::Managed,
-                    editable: false,
-                    enabled,
-                    owners: vec![],
-                    conflict: false,
-                    error: Some(reason),
-                }),
-                Ok(combos) if combos.is_empty() => app_rows.push(Row {
-                    app_id: app.manifest.id.clone(),
-                    app_name: app.manifest.name.clone(),
-                    id: s.id.clone(),
-                    label: s.label.clone(),
-                    group: s.group.clone(),
-                    combo: None,
-                    source: Source::Managed,
-                    editable: true,
-                    enabled,
-                    owners: vec![],
-                    conflict: false,
-                    error: None,
-                }),
-                Ok(combos) => {
-                    for combo in combos {
-                        app_rows.push(Row {
-                            app_id: app.manifest.id.clone(),
-                            app_name: app.manifest.name.clone(),
-                            id: s.id.clone(),
-                            label: s.label.clone(),
-                            group: s.group.clone(),
-                            combo: Some(combo),
-                            source: Source::Managed,
-                            editable: true,
-                            enabled,
-                            owners: vec![],
-                            conflict: false,
-                            error: None,
+        let id = app.manifest.id.clone();
+        match build_rows(&app) {
+            Ok(app_rows) => {
+                let is_running = match crate::launch::try_status_with_host(home, host, &id) {
+                    Ok(state) => state.is_running(),
+                    Err(error) => {
+                        errors.push(ScanError {
+                            folder: id.clone(),
+                            reason: format!(
+                                "软件「{}」无法判断是否在运行：{error}",
+                                app.manifest.name
+                            ),
                         });
+                        false
+                    }
+                };
+                running.insert(id, is_running);
+                if is_running {
+                    match crate::launch::entry_path(&app) {
+                        Ok(path) => running_programs.push((
+                            owner::program_key(&path.to_string_lossy()),
+                            app.manifest.name.clone(),
+                        )),
+                        Err(error) => {
+                            eprintln!("无法读取软件「{}」的入口路径：{error}", app.manifest.name)
+                        }
                     }
                 }
+                rows.extend(app_rows);
             }
+            Err(reason) => errors.push(ScanError { folder: id, reason }),
         }
-        if failed.is_none() {
-            for h in &app.manifest.hotkey {
-                let enabled = match enabled_by(&app, h.enabled_by.as_deref()) {
-                    Ok(value) => value,
-                    Err(reason) => {
-                        failed = Some(reason);
-                        break;
-                    }
-                };
-                let combo = match Combo::parse(&h.keys) {
-                    Ok(combo) => combo,
-                    Err(reason) => {
-                        failed = Some(format!(
-                            "软件「{}」固定快捷键「{}」按键写法无效：{reason}",
-                            app.manifest.name, h.id
-                        ));
-                        break;
-                    }
-                };
-                app_rows.push(Row {
-                    app_id: app.manifest.id.clone(),
-                    app_name: app.manifest.name.clone(),
-                    id: h.id.clone(),
-                    label: h.label.clone(),
-                    group: h.group.clone(),
-                    combo: Some(combo),
-                    source: Source::Fixed,
-                    editable: false,
-                    enabled,
-                    owners: vec![],
-                    conflict: false,
-                    error: None,
-                });
-            }
-        }
-        if let Some(reason) = failed {
+    }
+
+    let saved = owner::load(home);
+    let mut occupied = match probe.occupied(&scan_combos()) {
+        Ok(occupied) => occupied,
+        Err(error) => {
+            let reason = format!("探测全局快捷键占用失败：{error}");
+            eprintln!("{reason}");
             errors.push(ScanError {
-                folder: app.manifest.id.clone(),
+                folder: "全局快捷键".into(),
                 reason,
             });
-        } else {
-            rows.extend(app_rows);
+            BTreeSet::new()
         }
+    };
+    occupied.retain(|combo| !is_system_reserved(*combo));
+    let remembered = if saved.is_empty() {
+        BTreeMap::new()
+    } else {
+        let processes = match probe.processes() {
+            Ok(processes) => processes,
+            Err(error) => {
+                let reason = format!("无法读取进程表以核对快捷键占用者：{error}");
+                eprintln!("{reason}");
+                errors.push(ScanError {
+                    folder: "全局快捷键".into(),
+                    reason,
+                });
+                Vec::new()
+            }
+        };
+        owner::adopt(&saved, &occupied, &processes)
+    };
+
+    let mut held = BTreeSet::new();
+    for row in &rows {
+        if row.enabled
+            && matches!(row.source, Source::Managed | Source::Fixed)
+            && row.combo.is_some_and(|combo| !is_system_reserved(combo))
+            && running.get(&row.app_id).copied().unwrap_or(false)
+            && let Some(combo) = row.combo
+        {
+            held.insert(combo);
+        }
+    }
+    let mut external = Vec::new();
+    for &combo in &occupied {
+        if held.contains(&combo) {
+            continue;
+        }
+        let (candidates, certain) = match remembered.get(&combo) {
+            Some(owner) => {
+                let mut names = Vec::new();
+                for program in &owner.candidates {
+                    let key = owner::program_key(program);
+                    let name = running_programs
+                        .iter()
+                        .find(|(entry, _)| entry == &key)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| owner::program_name(program));
+                    if !name.is_empty() && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                let certain = owner.certain && !names.is_empty();
+                (names, certain)
+            }
+            None => (Vec::new(), false),
+        };
+        external.push(External {
+            combo,
+            source: Source::External,
+            candidates,
+            certain,
+            label: String::new(),
+        });
     }
     errors.sort_by(|a, b| a.folder.cmp(&b.folder));
     Overview {
-        rows: resolve_conflicts(rows, &[]),
+        rows: resolve_conflicts(rows, &external),
         errors,
     }
 }
@@ -999,8 +1178,19 @@ pub fn check(
     key: &str,
     combos: &[Combo],
 ) -> Result<Vec<Row>> {
-    let view = overview(home, host);
-    Ok(view
+    check_with(home, host, &SystemProbe, id, key, combos)
+}
+
+pub(crate) fn check_with(
+    home: &Home,
+    host: &dyn Host,
+    probe: &dyn Probe,
+    id: &str,
+    key: &str,
+    combos: &[Combo],
+) -> Result<Vec<Row>> {
+    let view = overview_with(home, host, probe);
+    let mut rows: Vec<Row> = view
         .rows
         .into_iter()
         .filter(|row| {
@@ -1008,12 +1198,50 @@ pub fn check(
                 && !(row.app_id == id && row.id == key)
                 && row.combo.is_some_and(|combo| combos.contains(&combo))
         })
-        .collect())
+        .collect();
+    for &combo in combos {
+        if is_system_reserved(combo)
+            && !rows
+                .iter()
+                .any(|row| row.source == Source::System && row.combo == Some(combo))
+        {
+            rows.push(Row {
+                app_id: String::new(),
+                app_name: String::new(),
+                id: String::new(),
+                label: "Windows 保留".into(),
+                group: None,
+                combo: Some(combo),
+                source: Source::System,
+                editable: false,
+                enabled: true,
+                owners: vec!["Windows 保留".into()],
+                conflict: false,
+                error: None,
+                candidates: vec![],
+                certain: false,
+                multiple: false,
+            });
+        }
+    }
+    Ok(rows)
 }
 
 pub fn assign(
     home: &Home,
     host: &dyn Host,
+    id: &str,
+    key: &str,
+    combos: &[Combo],
+    clear: &[Combo],
+) -> Result<Vec<String>> {
+    assign_with(home, host, &SystemProbe, id, key, combos, clear)
+}
+
+pub(crate) fn assign_with(
+    home: &Home,
+    host: &dyn Host,
+    probe: &dyn Probe,
     id: &str,
     key: &str,
     combos: &[Combo],
@@ -1051,7 +1279,7 @@ pub fn assign(
             format!("软件「{}」设置项「{key}」{reason}", app.manifest.name),
         ));
     }
-    let view = overview(home, host);
+    let view = overview_with(home, host, probe);
     for target in clear {
         for row in &view.rows {
             if row.combo == Some(*target)
@@ -1180,6 +1408,7 @@ mod tests {
         toggle::tests::Fake,
     };
     use serde_json::{Value, json};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
 
     const THREE_FORMATS: &str = r#"
@@ -1220,6 +1449,41 @@ key="hotkeyf"
             .replace("name=\"样例\"", &format!("name=\"{name}\""));
         fs::write(dir.join("aineo.toml"), format!("{header}{extra}")).unwrap();
         dir
+    }
+
+    struct NoProbe;
+    impl Probe for NoProbe {
+        fn occupied(&self, _: &[Combo]) -> std::result::Result<BTreeSet<Combo>, String> {
+            Ok(BTreeSet::new())
+        }
+        fn processes(&self) -> std::result::Result<Vec<owner::Process>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct FakeProbe {
+        occupied: BTreeSet<Combo>,
+        processes: Vec<owner::Process>,
+    }
+    impl FakeProbe {
+        fn new(occupied: &[Combo], processes: Vec<owner::Process>) -> Self {
+            Self {
+                occupied: occupied.iter().copied().collect(),
+                processes,
+            }
+        }
+    }
+    impl Probe for FakeProbe {
+        fn occupied(&self, combos: &[Combo]) -> std::result::Result<BTreeSet<Combo>, String> {
+            Ok(combos
+                .iter()
+                .copied()
+                .filter(|combo| self.occupied.contains(combo))
+                .collect())
+        }
+        fn processes(&self) -> std::result::Result<Vec<owner::Process>, String> {
+            Ok(self.processes.clone())
+        }
     }
 
     #[test]
@@ -1449,7 +1713,7 @@ key="shot"
         )
         .unwrap();
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         assert!(view.errors.is_empty());
         assert_eq!(view.rows.len(), 3);
         let target = Combo::parse("Ctrl+Alt+K").unwrap();
@@ -1461,7 +1725,7 @@ key="shot"
         assert!(!view.rows[2].conflict);
         assert_eq!(view.rows[2].combo, Some(Combo::parse("F9").unwrap()));
 
-        let hits = check(&home, &host, "alpha", "capture", &[target]).unwrap();
+        let hits = check_with(&home, &host, &NoProbe, "alpha", "capture", &[target]).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].app_id, "beta");
         assert_eq!(hits[0].id, "shot");
@@ -1521,7 +1785,7 @@ key="shot"
         );
         fs::write(d2.join("config/c.json"), r#"{"shot":"Ctrl+Alt+K"}"#).unwrap();
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         assert_eq!(view.rows.len(), 2);
         let alpha = view.rows.iter().find(|r| r.app_id == "alpha").unwrap();
         let beta = view.rows.iter().find(|r| r.app_id == "beta").unwrap();
@@ -1531,7 +1795,7 @@ key="shot"
 
         let target = Combo::parse("Ctrl+Alt+K").unwrap();
         assert!(
-            check(&home, &host, "beta", "shot", &[target])
+            check_with(&home, &host, &NoProbe, "beta", "shot", &[target])
                 .unwrap()
                 .is_empty()
         );
@@ -1574,7 +1838,7 @@ key="top"
         );
         fs::write(d2.join("config/c.json"), r#"{"top":"ctrl+shift+t"}"#).unwrap();
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         assert_eq!(view.rows.len(), 2);
         let fixed = view.rows.iter().find(|r| r.app_id == "alpha").unwrap();
         let managed = view.rows.iter().find(|r| r.app_id == "beta").unwrap();
@@ -1585,20 +1849,21 @@ key="top"
         assert_eq!(fixed.owners, vec!["甲软件", "乙软件"]);
 
         let combo = Combo::parse("Ctrl+Shift+T").unwrap();
-        assert!(assign(&home, &host, "beta", "top", &[combo], &[combo]).is_err());
+        assert!(assign_with(&home, &host, &NoProbe, "beta", "top", &[combo], &[combo]).is_err());
 
         let with_ext = resolve_conflicts(
             view.rows,
             &[External {
                 combo,
                 source: Source::System,
-                owner: "Windows".into(),
-                label: "系统保留".into(),
+                candidates: vec![],
+                certain: false,
+                label: "Windows 保留".into(),
             }],
         );
         assert_eq!(with_ext.len(), 3);
         assert!(with_ext.iter().all(|r| r.conflict));
-        assert_eq!(with_ext[0].owners, vec!["甲软件", "乙软件", "Windows"]);
+        assert_eq!(with_ext[0].owners, vec!["甲软件", "乙软件", "Windows 保留"]);
     }
 
     #[test]
@@ -1644,7 +1909,7 @@ key="capture"
         );
         fs::write(healthy.join("config/c.json"), r#"{"capture":"F8"}"#).unwrap();
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         assert_eq!(view.rows.len(), 1);
         assert_eq!(view.rows[0].app_id, "healthy");
         assert_eq!(view.rows[0].combo, Some(Combo::parse("F8").unwrap()));
@@ -1705,7 +1970,7 @@ key="show"
         fs::write(demo.join("config/c.json"), r#"{"show":""}"#).unwrap();
 
         let f3 = Combo::parse("F3").unwrap();
-        let restart = assign(&home, &host, "demo", "show", &[f3], &[f3]).unwrap();
+        let restart = assign_with(&home, &host, &NoProbe, "demo", "show", &[f3], &[f3]).unwrap();
         assert_eq!(restart, vec!["other"]);
 
         let other_json: Value =
@@ -1723,7 +1988,7 @@ key="show"
         assert_eq!(records.len(), 2);
         assert!(records.iter().all(|r| r.ok && r.action == "set_setting"));
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         assert!(view.rows.iter().all(|r| !r.conflict));
     }
 
@@ -1762,7 +2027,7 @@ key="show"
                 "[[hotkey]]\nid='one'\nlabel='一'\nkeys='F8'\n[[hotkey]]\nid='two'\nlabel='二'\nkeys='F9'\n",
             );
         }
-        let combos: Vec<_> = overview(&home, &Fake::new(false, false))
+        let combos: Vec<_> = overview_with(&home, &Fake::new(false, false), &NoProbe)
             .rows
             .iter()
             .map(|row| row.combo.unwrap().to_string())
@@ -1817,10 +2082,10 @@ key="missing.show"
         fs::write(demo.join("config/c.yaml"), "unrelated: true\n").unwrap();
 
         let f3 = Combo::parse("F3").unwrap();
-        assert!(assign(&home, &host, "demo", "show", &[f3], &[f3]).is_err());
+        assert!(assign_with(&home, &host, &NoProbe, "demo", "show", &[f3], &[f3]).is_err());
         assert_eq!(fs::read(&other_path).unwrap(), original);
 
-        let view = overview(&home, &host);
+        let view = overview_with(&home, &host, &NoProbe);
         let combos: Vec<_> = view
             .rows
             .iter()
@@ -1872,7 +2137,7 @@ key="empty_text"
         fs::write(&path, original).unwrap();
 
         let host = Fake::new(false, false);
-        let view = overview(&h, &host);
+        let view = overview_with(&h, &host, &NoProbe);
         assert_eq!(view.rows.len(), 4);
         for id in ["bad-text", "bad-list", "bad-num"] {
             let row = view.rows.iter().find(|r| r.id == id).unwrap();
@@ -1899,5 +2164,214 @@ key="empty_text"
 
         assert!(settings::set(&h, "demo", "bad-text", json!(["F8"])).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn 外部占用列入总表() {
+        // 场景：外部软件占用的组合列在总表且不能修改，运行中的 aineo 软件自己占用的组合不重复列出外部占用
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let dir = write_app(
+            &home,
+            "alpha",
+            "甲软件",
+            r#"
+[[config]]
+id="c"
+path="config/c.json"
+[[setting]]
+id="capture"
+label="截图"
+type="hotkey"
+config="c"
+key="capture"
+"#,
+        );
+        fs::write(dir.join("config/c.json"), r#"{"capture":"Ctrl+Alt+K"}"#).unwrap();
+        let exe = dir.join("app/demo.exe");
+        fs::write(&exe, []).unwrap();
+        let exe = crate::registry::canonicalize(&exe).unwrap();
+        let host = Fake::running_at(exe);
+
+        let own = Combo::parse("Ctrl+Alt+K").unwrap();
+        let external = Combo::parse("F8").unwrap();
+        let probe = FakeProbe::new(&[own, external], vec![]);
+        let view = overview_with(&home, &host, &probe);
+        assert!(view.errors.is_empty());
+
+        let alpha = view.rows.iter().find(|row| row.app_id == "alpha").unwrap();
+        assert_eq!(alpha.combo, Some(own));
+        assert!(!alpha.conflict);
+        assert_eq!(alpha.owners, vec!["甲软件"]);
+        assert!(
+            !view
+                .rows
+                .iter()
+                .any(|row| row.source == Source::External && row.combo == Some(own))
+        );
+
+        let ext = view
+            .rows
+            .iter()
+            .find(|row| row.source == Source::External)
+            .unwrap();
+        assert_eq!(ext.combo, Some(external));
+        assert!(
+            ext.app_id.is_empty()
+                && ext.app_name.is_empty()
+                && ext.id.is_empty()
+                && ext.label.is_empty()
+        );
+        assert!(!ext.editable);
+        assert!(ext.candidates.is_empty());
+        assert!(!ext.certain);
+
+        let f9 = Combo::parse("F9").unwrap();
+        assert!(assign_with(&home, &host, &probe, "alpha", "capture", &[f9], &[external]).is_err());
+    }
+
+    #[test]
+    fn 被外部占用标冲突() {
+        // 场景：aineo 里的软件没在运行，它声明的组合被外部软件占用，标为冲突并给出占用者名字
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let host = Fake::new(false, false);
+        let dir = write_app(
+            &home,
+            "alpha",
+            "甲软件",
+            r#"
+[[config]]
+id="c"
+path="config/c.json"
+[[setting]]
+id="capture"
+label="截图"
+type="hotkey"
+config="c"
+key="capture"
+"#,
+        );
+        fs::write(dir.join("config/c.json"), r#"{"capture":"Ctrl+Alt+K"}"#).unwrap();
+
+        let key = Combo::parse("Ctrl+Alt+K").unwrap();
+        let program = r"C:\Tools\snip\snip.exe";
+        let mut saved = BTreeMap::new();
+        saved.insert(
+            key,
+            owner::Owner {
+                candidates: vec![program.into()],
+                certain: true,
+            },
+        );
+        owner::save(&home, &saved).unwrap();
+        let probe = FakeProbe::new(
+            &[key],
+            vec![owner::Process {
+                pid: 10,
+                started_at: 50,
+                program: program.into(),
+            }],
+        );
+        let view = overview_with(&home, &host, &probe);
+        assert!(view.errors.is_empty());
+
+        let alpha = view.rows.iter().find(|row| row.app_id == "alpha").unwrap();
+        assert!(alpha.conflict);
+        assert_eq!(alpha.owners, vec!["甲软件", "snip"]);
+        let ext = view
+            .rows
+            .iter()
+            .find(|row| row.source == Source::External && row.combo == Some(key))
+            .unwrap();
+        assert!(ext.conflict);
+        assert_eq!(ext.candidates, vec!["snip"]);
+        assert!(ext.certain);
+        assert_eq!(ext.owners, vec!["甲软件", "snip"]);
+    }
+
+    #[test]
+    fn 占用者是aineo软件时用软件名() {
+        // 场景：占用者的程序路径对应正在运行的 aineo 软件，外部占用候选显示该软件的名字
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let dir = write_app(&home, "beta", "乙软件", "");
+        let exe = dir.join("app/demo.exe");
+        fs::write(&exe, []).unwrap();
+        let exe = crate::registry::canonicalize(&exe).unwrap();
+        let host = Fake::running_at(exe.clone());
+
+        let key = Combo::parse("F8").unwrap();
+        let program = exe.to_string_lossy().into_owned();
+        let mut saved = BTreeMap::new();
+        saved.insert(
+            key,
+            owner::Owner {
+                candidates: vec![program.clone()],
+                certain: true,
+            },
+        );
+        owner::save(&home, &saved).unwrap();
+        let probe = FakeProbe::new(
+            &[key],
+            vec![owner::Process {
+                pid: 10,
+                started_at: 50,
+                program,
+            }],
+        );
+        let view = overview_with(&home, &host, &probe);
+        let ext = view
+            .rows
+            .iter()
+            .find(|row| row.source == Source::External && row.combo == Some(key))
+            .unwrap();
+        assert_eq!(ext.candidates, vec!["乙软件"]);
+        assert!(ext.certain);
+    }
+
+    #[test]
+    fn 系统保留的组合有提示() {
+        // 场景：把快捷键改成 Windows 保留的组合，保存仍允许，检查时返回系统保留提示
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::new(tmp.path());
+        let host = Fake::new(false, false);
+        let dir = write_app(
+            &home,
+            "alpha",
+            "甲软件",
+            r#"
+[[config]]
+id="c"
+path="config/c.json"
+apply="hot"
+[[setting]]
+id="capture"
+label="截图"
+type="hotkey"
+config="c"
+key="capture"
+"#,
+        );
+        fs::write(dir.join("config/c.json"), r#"{"capture":"F9"}"#).unwrap();
+        let reserved = Combo::parse("F12").unwrap();
+        assert!(is_system_reserved(reserved));
+        assert!(is_system_reserved(Combo::parse("Win+K").unwrap()));
+        assert!(is_system_reserved(Combo::parse("Alt+Tab").unwrap()));
+        for text in ["Ctrl+Alt+K", "Shift+F12", "Ctrl+Alt+Space", "Ctrl+Alt+F4"] {
+            assert!(!is_system_reserved(Combo::parse(text).unwrap()), "{text}");
+        }
+
+        let hits = check_with(&home, &host, &NoProbe, "alpha", "capture", &[reserved]).unwrap();
+        assert!(hits.iter().any(|row| {
+            row.source == Source::System
+                && row.combo == Some(reserved)
+                && row.label.contains("Windows 保留")
+        }));
+
+        assign_with(&home, &host, &NoProbe, "alpha", "capture", &[reserved], &[]).unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("config/c.json")).unwrap()).unwrap();
+        assert_eq!(saved["capture"], "F12");
     }
 }
