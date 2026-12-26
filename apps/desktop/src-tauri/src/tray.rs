@@ -1,5 +1,5 @@
 use super::{Home, api, blocking, prefs, registry, toggle::SystemHost};
-use aineo_core::tray::{self, ItemKind, TrayApp};
+use aineo_core::tray::{self, Entry, Item, ItemKind, TrayApp};
 use std::{
     collections::HashMap,
     sync::{
@@ -93,24 +93,85 @@ enum Command {
 }
 type Commands = HashMap<MenuId, (String, Command)>;
 
-fn update_label(home: &Home) -> Option<String> {
+fn update_count(home: &Home) -> usize {
     match aineo_core::updates::cached(home) {
-        Ok(report) => tray::update_label(report.apps.len() + usize::from(report.aineo.is_some())),
+        Ok(report) => report.apps.len() + usize::from(report.aineo.is_some()),
         Err(e) => {
             eprintln!("读取托盘更新数失败：{e}");
-            None
+            0
         }
     }
+}
+
+fn append_item(
+    app: &AppHandle,
+    sub: &Submenu<tauri::Wry>,
+    software_id: &str,
+    item: Item,
+    commands: &mut Commands,
+) -> tauri::Result<()> {
+    let label = item.label.replace('&', "&&");
+    let enabled = item.enabled;
+    let mut bind = |id: &MenuId, cmd| {
+        if enabled {
+            commands.insert(id.clone(), (software_id.to_owned(), cmd));
+        }
+    };
+    match item.kind {
+        ItemKind::Select { key, options } => {
+            let choices = Submenu::new(app, label, enabled)?;
+            for o in options {
+                let child = CheckMenuItem::new(
+                    app,
+                    o.label.replace('&', "&&"),
+                    enabled,
+                    o.checked,
+                    None::<&str>,
+                )?;
+                bind(child.id(), Command::Setting(key.clone(), o.value));
+                choices.append(&child)?;
+            }
+            sub.append(&choices)?;
+        }
+        kind => {
+            let (cmd, check) = match kind {
+                ItemKind::OpenUi => (Command::OpenUi, None),
+                ItemKind::Launch => (Command::Launch, None),
+                ItemKind::Stop => (Command::Stop, None),
+                ItemKind::Toggle { key, checked } => {
+                    (Command::Toggle(key, !checked), Some(checked))
+                }
+                ItemKind::Bool { key, checked } => {
+                    (Command::Setting(key, (!checked).into()), Some(checked))
+                }
+                ItemKind::Action { key } => (Command::Action(key), None),
+                ItemKind::Detail => (Command::Detail, None),
+                ItemKind::Select { .. } => unreachable!(),
+            };
+            if let Some(checked) = check {
+                let child = CheckMenuItem::new(app, label, enabled, checked, None::<&str>)?;
+                bind(child.id(), cmd);
+                sub.append(&child)?;
+            } else {
+                let child = MenuItem::new(app, label, enabled, None::<&str>)?;
+                bind(child.id(), cmd);
+                sub.append(&child)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn native_menu(
     app: &AppHandle,
     apps: Vec<TrayApp>,
-    updates: Option<String>,
-) -> tauri::Result<(Menu<tauri::Wry>, Commands)> {
+    updates: usize,
+) -> tauri::Result<(Menu<tauri::Wry>, Commands, String)> {
+    let running = apps.iter().filter(|software| software.running).count();
+    let tooltip = tray::tooltip(running, updates);
     let menu = Menu::new(app)?;
     let mut commands = Commands::new();
-    if let Some(label) = updates {
+    if let Some(label) = tray::update_label(updates) {
         menu.append(&MenuItem::with_id(
             app,
             "updates",
@@ -122,54 +183,20 @@ fn native_menu(
     }
     for software in apps {
         let sub = Submenu::new(app, software.name.replace('&', "&&"), true)?;
-        for item in software.items {
-            let label = item.label.replace('&', "&&");
-            let enabled = item.enabled;
-            let mut bind = |id: &MenuId, cmd| {
-                if enabled {
-                    commands.insert(id.clone(), (software.id.clone(), cmd));
-                }
-            };
-            match item.kind {
-                ItemKind::Select { key, options } => {
-                    let choices = Submenu::new(app, label, enabled)?;
-                    for o in options {
-                        let child = CheckMenuItem::new(
-                            app,
-                            o.label.replace('&', "&&"),
-                            enabled,
-                            o.checked,
-                            None::<&str>,
-                        )?;
-                        bind(child.id(), Command::Setting(key.clone(), o.value));
-                        choices.append(&child)?;
+        for entry in software.items {
+            match entry {
+                Entry::Item(item) => append_item(app, &sub, &software.id, item, &mut commands)?,
+                Entry::Group {
+                    label,
+                    symbol,
+                    items,
+                } => {
+                    let title = format!("{symbol} {}", label.replace('&', "&&"));
+                    let group = Submenu::new(app, title, true)?;
+                    for item in items {
+                        append_item(app, &group, &software.id, item, &mut commands)?;
                     }
-                    sub.append(&choices)?;
-                }
-                kind => {
-                    let (cmd, check) = match kind {
-                        ItemKind::OpenUi => (Command::OpenUi, None),
-                        ItemKind::Launch => (Command::Launch, None),
-                        ItemKind::Stop => (Command::Stop, None),
-                        ItemKind::Toggle { key, checked } => {
-                            (Command::Toggle(key, !checked), Some(checked))
-                        }
-                        ItemKind::Bool { key, checked } => {
-                            (Command::Setting(key, (!checked).into()), Some(checked))
-                        }
-                        ItemKind::Action { key } => (Command::Action(key), None),
-                        ItemKind::Detail => (Command::Detail, None),
-                        ItemKind::Select { .. } => unreachable!(),
-                    };
-                    if let Some(checked) = check {
-                        let child = CheckMenuItem::new(app, label, enabled, checked, None::<&str>)?;
-                        bind(child.id(), cmd);
-                        sub.append(&child)?;
-                    } else {
-                        let child = MenuItem::new(app, label, enabled, None::<&str>)?;
-                        bind(child.id(), cmd);
-                        sub.append(&child)?;
-                    }
+                    sub.append(&group)?;
                 }
             }
         }
@@ -181,7 +208,7 @@ fn native_menu(
     for (id, label) in [("open", "打开 aineo"), ("exit", "退出")] {
         menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
     }
-    Ok((menu, commands))
+    Ok((menu, commands, tooltip))
 }
 
 #[derive(Default)]
@@ -199,7 +226,7 @@ pub(super) fn refresh(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let model = tray::menu(&app.state::<Home>());
-        let updates = update_label(&app.state::<Home>());
+        let updates = update_count(&app.state::<Home>());
         let handle = app.clone();
         if let Err(e) = app.run_on_main_thread(move || {
             let state = handle.state::<TrayState>();
@@ -209,11 +236,12 @@ pub(super) fn refresh(app: &AppHandle) {
             let Some(icon) = handle.tray_by_id("aineo") else {
                 return;
             };
-            let result = native_menu(&handle, model, updates).and_then(|(menu, commands)| {
-                icon.set_menu(Some(menu))?;
-                *state.commands.lock().expect("托盘菜单锁损坏") = commands;
-                Ok(())
-            });
+            let result =
+                native_menu(&handle, model, updates).and_then(|(menu, commands, tooltip)| {
+                    icon.set_menu(Some(menu))?;
+                    *state.commands.lock().expect("托盘菜单锁损坏") = commands;
+                    icon.set_tooltip(Some(tooltip))
+                });
             if let Err(e) = result {
                 report(&handle, e);
             }
@@ -305,18 +333,17 @@ fn clicked(app: &AppHandle, event: tauri::menu::MenuEvent) {
 }
 
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let (menu, commands) = native_menu(
+    let (menu, commands, tooltip) = native_menu(
         app.handle(),
         tray::menu(&app.state::<Home>()),
-        update_label(&app.state::<Home>()),
+        update_count(&app.state::<Home>()),
     )?;
     app.manage(TrayState {
         commands: Mutex::new(commands),
         ..Default::default()
     });
-    TrayIconBuilder::with_id("aineo")
+    let icon = TrayIconBuilder::with_id("aineo")
         .icon(app.default_window_icon().ok_or("缺少 aineo 图标")?.clone())
-        .tooltip("aineo")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(clicked)
@@ -337,6 +364,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build(app)?;
+    icon.set_tooltip(Some(tooltip))?;
     let args: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())

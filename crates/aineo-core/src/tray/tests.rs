@@ -31,19 +31,189 @@ fn sample(adapted: bool, running: bool) -> TrayApp {
         .pop()
         .unwrap()
 }
+
+fn tray_items(extra: &str, running: bool) -> Vec<Value> {
+    let (_tmp, h, dir) = app(extra);
+    fs::write(dir.join("config/data.json"), r#"{"visible":true,"mode":2}"#).unwrap();
+    let a = menu_with_host(&h, &Fake::new(running, false))
+        .pop()
+        .unwrap();
+    a.items
+        .into_iter()
+        .map(|i| serde_json::to_value(i).unwrap())
+        .collect()
+}
+
+fn fields<'a>(items: &'a [Value], field: &str) -> Vec<&'a str> {
+    items
+        .iter()
+        .map(|i| {
+            i[field]
+                .as_str()
+                .unwrap_or_else(|| panic!("菜单项缺少 {field}：{i}"))
+        })
+        .collect()
+}
+
+const HOTKEY: &str = r#"
+[[toggle]]
+id="enabled"
+label="运行并开机自启"
+controls=["process","autostart"]
+autostart={schtask="demo"}
+[[config]]
+id="data"
+path="config/data.json"
+[[setting]]
+id="visible"
+label="总开关"
+config="data"
+type="bool"
+key="visible"
+"#;
+
+#[test]
+fn 按组收进同一个分组() {
+    // 场景：六个设置项同属提示方式，菜单只出现一次该组，组内保留声明顺序。
+    let mut extra = HOTKEY.to_owned();
+    for key in ["ctrl", "alt", "shift", "win", "tab", "esc"] {
+        extra.push_str(&format!(
+            r#"
+[[setting]]
+id="{key}"
+label="{key}"
+config="data"
+type="bool"
+key="{key}"
+group="提示方式"
+"#
+        ));
+    }
+    let items = tray_items(&extra, false);
+    assert_eq!(
+        fields(&items, "label"),
+        ["启动", "其他", "提示方式", "打开详情"]
+    );
+    assert_eq!(items[2]["kind"], "group");
+    let hints = items[2]["items"].as_array().unwrap();
+    assert_eq!(
+        fields(hints, "key"),
+        ["ctrl", "alt", "shift", "win", "tab", "esc"]
+    );
+}
+
+#[test]
+fn 未分组项归入其他分组() {
+    // 场景：只有操作写了分组，未分组的开关和设置项一起归入其他，未适配时仍灰显。
+    let items = tray_items(&format!("{HOTKEY}{ACTION}group='维护'"), false);
+    assert_eq!(items[1]["label"], "其他");
+    let others = items[1]["items"].as_array().unwrap();
+    assert_eq!(fields(others, "key"), ["enabled", "visible"]);
+    assert!(others.iter().all(|i| i["enabled"] == false));
+}
+
+#[test]
+fn 分组顺序按首次出现排列() {
+    // 场景：开关、设置项和操作依次遇到三个组，其他留在中间，组名不排序。
+    let extra = HOTKEY.replace("[[toggle]]", "[[toggle]]\ngroup='Z'");
+    let items = tray_items(&format!("{extra}{ACTION}group='A'"), false);
+    assert_eq!(
+        fields(&items, "label"),
+        ["启动", "Z", "其他", "A", "打开详情"]
+    );
+}
+
+#[test]
+fn 全无分组时菜单保持扁平() {
+    // 场景：开关、设置项和操作都没写分组，保留扁平菜单和原有类型。
+    let items = tray_items(&format!("{HOTKEY}{ACTION}"), false);
+    assert_eq!(
+        fields(&items, "kind"),
+        ["launch", "toggle", "bool", "action", "detail"]
+    );
+}
+
+#[test]
+fn 分组符号按组内首项类型选() {
+    // 场景：首项分别是开关、布尔、单选和操作，后续混入操作不改变组符号。
+    let extra = format!(
+        r#"{BOOL}group="控制"
+[[setting]]
+id="mode"
+label="模式"
+config="data"
+type="select"
+key="mode"
+options=[{{value=1,label="慢"}},{{value=2,label="快"}}]
+group="速度"
+{ACTION}group="控制"
+[[action]]
+id="clear"
+label="清空"
+group="维护"
+"#
+    );
+    let items = tray_items(&extra, false);
+    assert_eq!(
+        fields(&items[1..items.len() - 1], "symbol"),
+        ["⚡", "🔧", "🔧", "▶"]
+    );
+    assert_eq!(
+        fields(items[1]["items"].as_array().unwrap(), "key"),
+        ["show", "reset"]
+    );
+}
+
+#[test]
+fn 固定项不参与分组() {
+    // 场景：软件有界面和分组，启动或停止紧跟打开界面，打开详情始终在末尾。
+    let extra = format!("[ui]\nurl='http://localhost/'\n{PROCESS}group='控制'");
+    for (running, command) in [(false, "launch"), (true, "stop")] {
+        let items = tray_items(&extra, running);
+        assert_eq!(
+            fields(&items, "kind"),
+            ["open_ui", command, "group", "detail"]
+        );
+        assert_eq!(
+            fields(items[2]["items"].as_array().unwrap(), "kind"),
+            ["toggle"]
+        );
+    }
+}
+
+#[test]
+fn 悬停提示按运行和更新数拼文字() {
+    // 场景：运行数和更新数有四种组合，悬停提示只显示非零的部分。
+    assert_eq!(tooltip(0, 0), "aineo");
+    assert_eq!(tooltip(2, 1), "aineo（2 个运行中，1 个更新）");
+    assert_eq!(tooltip(2, 0), "aineo（2 个运行中）");
+    assert_eq!(tooltip(0, 1), "aineo（1 个更新）");
+}
+
+fn flat_items(entries: &[Entry]) -> Vec<&Item> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Item(item) => item,
+            Entry::Group { .. } => panic!("扁平菜单不应含分组"),
+        })
+        .collect()
+}
+
 #[test]
 fn 适配软件菜单完整() {
     // 场景：已适配的软件有开关和操作，菜单按顺序展示，全部可用
     let a = sample(true, false);
     assert!(a.adapted && !a.running);
     assert_eq!(a.name, "样例");
+    let items = flat_items(&a.items);
     assert_eq!(
-        a.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+        items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
         ["启动", "运行", "重置", "打开详情"]
     );
-    assert!(a.items.iter().all(|i| i.enabled));
+    assert!(items.iter().all(|i| i.enabled));
     assert!(matches!(
-        a.items[1].kind,
+        items[1].kind,
         ItemKind::Toggle { checked: false, .. }
     ));
 }
@@ -53,9 +223,10 @@ fn 未适配软件功能灰显() {
     let a = sample(false, true);
     assert!(!a.adapted && a.running);
     assert_eq!(a.name, "样例（未适配）");
-    assert_eq!(a.items[0].label, "停止");
+    let items = flat_items(&a.items);
+    assert_eq!(items[0].label, "停止");
     assert_eq!(
-        a.items.iter().map(|i| i.enabled).collect::<Vec<_>>(),
+        items.iter().map(|i| i.enabled).collect::<Vec<_>>(),
         [true, false, false, true]
     );
 }
@@ -65,8 +236,9 @@ fn 有界面的软件总在托盘列出() {
     let (_tmp, h, _) = app("[ui]\nurl='http://localhost/'");
     let a = menu_with_host(&h, &Fake::new(false, false)).pop().unwrap();
     assert!(!a.running && !a.adapted);
-    assert_eq!(a.items[0].label, "打开界面");
-    assert!(a.items[0].enabled);
+    let items = flat_items(&a.items);
+    assert_eq!(items[0].label, "打开界面");
+    assert!(items[0].enabled);
     assert_eq!(
         serde_json::to_value(&a.items[0]).unwrap()["kind"],
         "open_ui"
@@ -104,6 +276,7 @@ options=[{{value=1,label="慢"}},{{value=2,label="快"}},{{value=2,label="同值
         .pop()
         .unwrap()
         .items;
+    let items = flat_items(&items);
     assert_eq!(items[1].label, "显示（部分开启）");
     assert!(matches!(
         items[1].kind,
