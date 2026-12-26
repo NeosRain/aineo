@@ -2,9 +2,9 @@ import type { Takeover } from "./model/settings";
 import { runState } from "./runState";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Switch, Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
+import { Spinner, Switch, Menu, MenuTrigger, MenuPopover, MenuList, MenuItem } from "@fluentui/react-components";
 import {
-  Folder16Regular, MoreHorizontal20Regular,
+  Folder16Regular, MoreHorizontal20Regular, Open16Regular,
   Play16Regular, Stop16Regular,
 } from "@fluentui/react-icons";
 import { homepageLabel, iconButtonProps, iconColor, sourceLabel, statusLabel, type AppView } from "./model/apps";
@@ -18,7 +18,7 @@ import { AppApi } from "./AppApi";
 const SoftwareSettings = lazy(() => import("./SoftwareSettings"));
 
 type Removal = "uninstall" | "purge";
-export type Action = (app: AppView, action: "launch" | "stop" | "restart" | "update" | Removal) => void;
+export type Action = (app: AppView, action: "open_ui" | "launch" | "stop" | "restart" | "update" | Removal) => void;
 type AppDetail = AppView & {
   tray: boolean; dir: string; program: string; args: string[]; cwd: string; logs: string[];
   source_location: { Url: string } | { Folder: string };
@@ -32,7 +32,7 @@ export function Icon({ app }: { app: Pick<AppView, "name" | "id"> }) {
 
 function RunButton({ app, act, busy }: { app: AppView; act: Action; busy: boolean }) {
   const action = app.running ? "stop" : "launch";
-  return <button className={app.running ? undefined : "primary"} {...iconButtonProps(action)}
+  return <button className={app.ui || app.running ? undefined : "primary"} {...iconButtonProps(action)}
     disabled={busy} onClick={() => act(app, action)}>
     {app.running ? <Stop16Regular/> : <Play16Regular/>}{t(action)}
   </button>;
@@ -91,12 +91,12 @@ function FoldSwitch({ id, busy, running }: { id: string; busy: boolean; running:
   </section>;
 }
 
-export function Detail({ updates, showActivity, takeover, setTakeover, categories, changed, id, busy, act, running, revision, notify }: {
+export function Detail({ updates, showActivity, takeover, setTakeover, categories, changed, id, busy, opening, act, running, revision, notify }: {
   updates: AppUpdate[];
   showActivity: () => void;
   takeover?: Takeover; setTakeover: (value?: Takeover) => void;
   categories: string[]; changed: () => void;
-  id: string; busy: boolean; act: Action;
+  id: string; busy: boolean; opening: boolean; act: Action;
   running?: boolean; revision: number; notify: (message: string) => void;
 }) {
   const [app, setApp] = useState<AppDetail>();
@@ -155,6 +155,10 @@ export function Detail({ updates, showActivity, takeover, setTakeover, categorie
           </div>
         </div>
         {target && <button disabled={busy} onClick={() => act(app, "update")}>{t("updateTo")}{target}</button>}
+        {app.ui && <button className="primary" disabled={busy} aria-busy={opening}
+          onClick={() => act(app, "open_ui")}>
+          {opening ? <Spinner size="tiny"/> : <Open16Regular/>}{t(opening ? "openingUi" : "open_ui")}
+        </button>}
         <RunButton app={app} act={act} busy={busy}/>
         <Menu>
           <MenuTrigger disableButtonEnhancement>
@@ -176,54 +180,60 @@ export function Detail({ updates, showActivity, takeover, setTakeover, categorie
         </Menu>
       </div>
       <Suspense fallback={null}>
-        <SoftwareSettings takeover={takeover} setTakeover={setTakeover} id={id} busy={busy} revision={revision} running={app.running}
-          notify={notify} restart={() => act(app, "restart")}/>
+        <SoftwareSettings takeover={takeover} setTakeover={setTakeover} id={id} busy={busy}
+          revision={revision} running={app.running} notify={notify} restart={() => act(app, "restart")}
+          more={<>
+            <Profiles id={id} busy={busy} changed={changed} revision={revision} notify={notify}/>
+            {!app.tray && app.program && <FoldSwitch id={id} busy={busy} running={app.running}/>}
+            <section><h3>{t("info")}</h3>
+              <dl>
+                {app.description && <><dt>{t("description")}</dt><dd>{app.description}</dd></>}
+                {app.version && <><dt>{t("version")}</dt><dd>{app.version}</dd></>}
+                <AppApi id={id} busy={busy} revision={revision}/>
+                <dt>{t("category")}</dt><dd>
+                  <select aria-label={t("category")} disabled={busy || saving} value={app.category ?? ""}
+                    onChange={e => update({ category: e.target.value || null })}>
+                    <option value="">{t("noCategory")}</option>
+                    {app.category && !categories.includes(app.category) && <option disabled>{app.category}</option>}
+                    {categories.map(name => <option key={name}>{name}</option>)}
+                  </select>
+                </dd>
+                <dt>{t("tags")}</dt><dd className="metadata">
+                  {app.tags.map((name, i) => <button key={i} disabled={busy || saving}
+                    aria-label={t("deleteTag") + name}
+                    onClick={() => update({ tags: app.tags.filter((_, j) => i !== j) })}>{name} ×</button>)}
+                  <input aria-label={t("addTag")} placeholder={t("addTag")} disabled={busy || saving}
+                    value={tag} onChange={e => setTag(e.target.value)} onKeyDown={e => {
+                      const name = tag.trim();
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && name && !app.tags.includes(name))
+                        void update({ tags: [...app.tags, name] });
+                    }}/>
+                </dd>
+              </dl>
+            </section>
+            <section>
+              <div className="activity-heading"><h3>{t("agent")}</h3>
+                <button onClick={showActivity}>{t("allActivity")}</button>
+              </div>
+              <Timeline app={id} apps={[app]} key={revision}/>
+            </section>
+          </>}
+          technical={<>
+            <section><h3>{t("location")}</h3>
+              <div className="panel setting-row">
+                <span className="setting-label">{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}</span>
+                <button onClick={() => open(!remote)}><Folder16Regular/>{t("open")}</button>
+                {(local || copy) && <Migration id={id} busy={busy} running={app.running} revision={revision}
+                  changed={changed} notify={notify}/>}
+              </div>
+            </section>
+            <dl>
+              <dt>{t("source")}</dt><dd>{local ? t("localInfo") : copy ? t("copyInfo") : sourceLabel(app.source)}</dd>
+              <dt>{t("entry")}</dt><dd title={app.cwd}>{[app.program, ...app.args].join(" ")}</dd>
+            </dl>
+            <section><h3>{t("logs")}</h3><Logs text={app.logs.join("\n")}/></section>
+          </>}/>
       </Suspense>
-      <Profiles id={id} busy={busy} changed={changed} revision={revision} notify={notify}/>
-      {!app.tray && app.program && <FoldSwitch id={id} busy={busy} running={app.running}/>}
-      <section><h3>{t("location")}</h3>
-        <div className="panel setting-row">
-          <span className="setting-label">{location?.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "")}</span>
-          <button onClick={() => open(!remote)}><Folder16Regular/>{t("open")}</button>
-          {(local || copy) && <Migration id={id} busy={busy} running={app.running} revision={revision}
-            changed={changed} notify={notify}/>}
-        </div>
-      </section>
-      <section><h3>{t("info")}</h3>
-        <dl>
-          {app.description && <><dt>{t("description")}</dt><dd>{app.description}</dd></>}
-          {app.version && <><dt>{t("version")}</dt><dd>{app.version}</dd></>}
-          <dt>{t("source")}</dt><dd>{local ? t("localInfo") : copy ? t("copyInfo") : sourceLabel(app.source)}</dd>
-          <dt>{t("entry")}</dt><dd title={app.cwd}>{[app.program, ...app.args].join(" ")}</dd>
-          <dt>{t("category")}</dt><dd>
-            <select aria-label={t("category")} disabled={busy || saving} value={app.category ?? ""}
-              onChange={e => update({ category: e.target.value || null })}>
-              <option value="">{t("noCategory")}</option>
-              {app.category && !categories.includes(app.category) && <option disabled>{app.category}</option>}
-              {categories.map(name => <option key={name}>{name}</option>)}
-            </select>
-          </dd>
-          <AppApi id={id} busy={busy} revision={revision}/>
-          <dt>{t("tags")}</dt><dd className="metadata">
-            {app.tags.map((name, i) => <button key={i} disabled={busy || saving}
-              aria-label={t("deleteTag") + name}
-              onClick={() => update({ tags: app.tags.filter((_, j) => i !== j) })}>{name} ×</button>)}
-            <input aria-label={t("addTag")} placeholder={t("addTag")} disabled={busy || saving}
-              value={tag} onChange={e => setTag(e.target.value)} onKeyDown={e => {
-                const name = tag.trim();
-                if (e.key === "Enter" && !e.nativeEvent.isComposing && name && !app.tags.includes(name))
-                  void update({ tags: [...app.tags, name] });
-              }}/>
-          </dd>
-        </dl>
-      </section>
-      <section><h3>{t("logs")}</h3><Logs text={app.logs.join("\n")}/></section>
-      <section>
-        <div className="activity-heading"><h3>{t("agent")}</h3>
-          <button onClick={showActivity}>{t("allActivity")}</button>
-        </div>
-        <Timeline app={id} apps={[app]} key={revision}/>
-      </section>
       {remove && <dialog ref={el => { if (el && !el.open) el.showModal(); }} onCancel={() => confirm(undefined)}>
         <h2>{t("confirm")}{t(remove)}「{app.name}」？</h2>
         <p>{t(local ? "original" : remove === "purge" ? "remove" : "keep")}</p>

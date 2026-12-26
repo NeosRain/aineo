@@ -36,6 +36,9 @@ pub struct ConfigView {
 }
 #[derive(Debug, Serialize)]
 pub struct SettingView {
+    /// 清单里的声明顺序，供详情页跨配置文件分组。
+    pub order: usize,
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -48,6 +51,7 @@ pub struct SettingView {
 }
 #[derive(Debug, Serialize)]
 pub struct ActionView {
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -154,11 +158,14 @@ pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppS
         let settings = m
             .setting
             .iter()
-            .filter(|s| s.config == c.id)
-            .map(|s| SettingView {
+            .enumerate()
+            .filter(|(_, s)| s.config == c.id)
+            .map(|(order, s)| SettingView {
+                order,
                 id: s.id.clone(),
                 label: s.label.clone(),
                 help: s.help.clone(),
+                group: s.group.clone(),
                 kind: s.kind,
                 min: s.min,
                 max: s.max,
@@ -188,6 +195,7 @@ pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppS
             id: a.id.clone(),
             label: a.label.clone(),
             help: a.help.clone(),
+            group: a.group.clone(),
         })
         .collect();
     Ok(AppSettings {
@@ -333,6 +341,46 @@ mod tests {
     use super::*;
     use crate::fixtures::*;
     use serde_json::json;
+
+    #[test]
+    fn 设置视图保留跨文件的声明顺序() {
+        // 场景：清单先写第二个文件的设置，按文件归集后仍能还原设置的声明顺序。
+        let (_tmp, h, _) = app(&format!(
+            r#"{RAW}
+[[config]]
+id="other"
+path="other.json"
+[[setting]]
+id="first"
+label="第一项"
+config="other"
+key="x"
+type="text"
+[[setting]]
+id="second"
+label="第二项"
+config="data"
+key="y"
+type="text"
+"#
+        ));
+        let view = serde_json::to_value(describe(&h, "demo").unwrap()).unwrap();
+        assert_eq!(view["configs"][0]["settings"][0]["order"], 1);
+        assert_eq!(view["configs"][1]["settings"][0]["order"], 0);
+    }
+
+    #[test]
+    fn 设置视图带分组() {
+        // 场景：三种声明各有分组，设置视图给出去掉首尾空白的组名。
+        let extra = BOOL.replace("[[setting]]", "[[setting]]\ngroup=' 显示选项 '");
+        let (_tmp, h, _) = app(&format!(
+            "{extra}group='控制'\n[[action]]\nid='reset'\nlabel='重置'\ngroup='维护'"
+        ));
+        let view = serde_json::to_value(describe(&h, "demo").unwrap()).unwrap();
+        assert_eq!(view["toggles"][0]["group"], "控制");
+        assert_eq!(view["configs"][0]["settings"][0]["group"], "显示选项");
+        assert_eq!(view["actions"][0]["group"], "维护");
+    }
 
     #[test]
     fn 写入超出范围被拒绝() {

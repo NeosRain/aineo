@@ -216,7 +216,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   const [loadError, setLoadError] = useState("");
   const [current, select] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState<Record<string, Parameters<Action>[1]>>({});
   const [revision, refresh] = useState(0);
   const [takeover, setTakeover] = useState<Takeover>();
   const [toast, notify] = useState("");
@@ -345,12 +345,15 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
 
   const act: Action = async (app, action) => {
     const remove = action === "uninstall" || action === "purge";
-    setBusy(app.id);
+    // 打开界面最多等 30 秒，只锁住当前软件，其他软件照常可用。
+    setBusy(old => ({ ...old, [app.id]: action }));
     try {
       if (action === "restart") await runState("stop", app.id);
       const result = action === "launch" || action === "stop" || action === "restart"
         ? await runState(action === "restart" ? "launch" : action, app.id)
-        : await invoke(remove ? "uninstall" : action, { id: app.id, purge: action === "purge" });
+        : await invoke(remove ? "uninstall" : action, remove
+          ? { id: app.id, purge: action === "purge" }
+          : { id: app.id });
       if (remove || action === "update") {
         setReport(old => old && { ...old, apps: old.apps.filter(item => item.id !== app.id) });
       }
@@ -359,7 +362,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
     } catch (e) {
       notify(t(action) + t("failure") + " · " + String(e));
     } finally {
-      setBusy("");
+      setBusy(({ [app.id]: _, ...rest }) => rest);
       refresh(n => n + 1);
     }
   };
@@ -429,7 +432,8 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
         {selected ? <Detail updates={report?.apps ?? []} showActivity={() => { setActivityApp(selected); setPage("agent"); }}
           takeover={takeover} setTakeover={setTakeover} categories={categories} changed={() => refresh(n => n + 1)}
           key={selected} id={selected} act={act} running={visible.find(app => app.id === selected)?.running}
-          revision={revision} busy={!!busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
+          opening={busy[selected] === "open_ui"}
+          revision={revision} busy={selected in busy} notify={notify}/> : !error && <div className="empty"><Library20Regular/>
           {t(!view ? "loading" : query ? "none" : "empty")}</div>}
       </>}
     </main>

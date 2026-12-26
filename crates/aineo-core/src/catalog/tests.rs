@@ -200,6 +200,22 @@ fn 清单校验不符拒绝安装() {
 }
 
 #[test]
+fn 目录安装保留界面地址() {
+    // 场景：软件目录清单声明了界面，安装后本机清单仍提供同一个地址。
+    scenario(|home, dir| {
+        write(
+            dir,
+            "demo",
+            &format!("{DEMO}\n[ui]\nurl='http://127.0.0.1:18764/'"),
+        );
+        write_index(dir).unwrap();
+        install(home, "demo").unwrap();
+        let m = registry::info(home, "demo").unwrap().manifest;
+        assert_eq!(m.ui.unwrap().url, "http://127.0.0.1:18764/");
+    });
+}
+
+#[test]
 fn 安装合并接入声明() {
     // 场景：本地模拟 Release 下载，接入声明与来源写入清单，程序入口由安装器确定
     scenario(|home, _| {

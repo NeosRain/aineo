@@ -25,6 +25,8 @@ pub struct Manifest {
     pub category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub homepage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Ui>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     pub run: Run,
@@ -108,6 +110,45 @@ impl Source {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Ui {
+    pub url: String,
+    #[serde(default)]
+    pub auto_open: bool,
+}
+
+fn web_uri(url: &str, label: &str) -> Result<ureq::http::Uri, String> {
+    let uri = url
+        .parse::<ureq::http::Uri>()
+        .map_err(|_| format!("{label}地址无效，请使用 HTTP 或 HTTPS 网址"))?;
+    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.host().is_none_or(str::is_empty) {
+        return Err(format!("{label}必须是 HTTP 或 HTTPS 网址"));
+    }
+    Ok(uri)
+}
+
+impl Ui {
+    pub(crate) fn uri(&self) -> Result<ureq::http::Uri, String> {
+        let uri = web_uri(&self.url, "界面")?;
+        let authority = uri.authority().expect("已校验主机名");
+        if authority.as_str().contains('@') {
+            return Err("界面地址不能包含用户名或密码".into());
+        }
+        if let Some(host) = authority.host().strip_prefix('[')
+            && host
+                .strip_suffix(']')
+                .is_none_or(|ip| ip.parse::<std::net::Ipv6Addr>().is_err())
+        {
+            return Err("界面地址的 IPv6 主机无效".into());
+        }
+        // 无效的显式端口和省略端口都会返回 None，不能把前者当成默认端口。
+        if authority.port_u16().is_none() && authority.as_str() != authority.host() {
+            return Err("界面地址的端口无效".into());
+        }
+        Ok(uri)
+    }
+}
+
 impl Manifest {
     pub(crate) fn parse(text: &str, folder: &str) -> Result<Self, String> {
         let manifest: Self =
@@ -127,14 +168,10 @@ impl Manifest {
             return Err("入口 run.program 不能为空".into());
         }
         if let Some(url) = &manifest.homepage {
-            let uri = url
-                .parse::<ureq::http::Uri>()
-                .map_err(|_| "主页地址无效，请使用 HTTP 或 HTTPS 网址")?;
-            if !matches!(uri.scheme_str(), Some("http" | "https"))
-                || uri.host().is_none_or(str::is_empty)
-            {
-                return Err("主页必须是 HTTP 或 HTTPS 网址".into());
-            }
+            web_uri(url, "主页")?;
+        }
+        if let Some(ui) = &manifest.ui {
+            ui.uri()?;
         }
         if let Some(api) = &manifest.api {
             let names = api.names();
@@ -182,6 +219,8 @@ pub struct Choice {
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Setting {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -215,6 +254,8 @@ pub enum Autostart {
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Toggle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -226,6 +267,8 @@ pub struct Toggle {
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Action {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub id: String,
     pub label: String,
     pub help: Option<String>,
@@ -281,6 +324,20 @@ impl Manifest {
         {
             if !crate::id::is_valid_id(id) || !ids.insert(id) {
                 return Err(format!("设置声明的 ID「{id}」不合法或重复"));
+            }
+        }
+        for (id, group) in self
+            .setting
+            .iter_mut()
+            .map(|s| (&s.id, &mut s.group))
+            .chain(self.toggle.iter_mut().map(|t| (&t.id, &mut t.group)))
+            .chain(self.action.iter_mut().map(|a| (&a.id, &mut a.group)))
+        {
+            if let Some(name) = group {
+                *name = name.trim().to_owned();
+                if name.is_empty() {
+                    return Err(format!("「{id}」的分组不能为空"));
+                }
             }
         }
         for c in &mut self.config {
@@ -362,6 +419,60 @@ impl Manifest {
 mod tests {
     use super::*;
     use crate::fixtures::*;
+    #[test]
+    fn 旧清单没有界面和分组照常解析() {
+        // 场景：旧清单省略界面和分组，解析成功，三种视图都保留空分组字段。
+        let (_tmp, h, _) = app(&format!("{BOOL}[[action]]\nid='reset'\nlabel='重置'\n"));
+        let m = crate::registry::info(&h, "demo").unwrap().manifest;
+        assert!(serde_json::to_value(m).unwrap()["ui"].is_null());
+        let view = serde_json::to_value(crate::settings::describe(&h, "demo").unwrap()).unwrap();
+        for item in [
+            &view["configs"][0]["settings"][0],
+            &view["toggles"][0],
+            &view["actions"][0],
+        ] {
+            assert_eq!(item.get("group"), Some(&serde_json::Value::Null));
+        }
+    }
+
+    #[test]
+    fn 拒绝无效的界面地址和分组() {
+        // 场景：界面不是 HTTP(S)、没有主机、带凭据或分组全是空白时拒绝清单。
+        for url in [
+            "file:///tmp/test",
+            "http:///path",
+            "https://:443",
+            "http://[]/",
+            "https://[xyz]/",
+            "http://user@localhost",
+            "https://user:pass@example.org",
+            "http://localhost:99999",
+        ] {
+            let text = format!("{BASE}[ui]\nurl='{url}'");
+            assert!(
+                Manifest::parse(&text, "demo").unwrap_err().contains("界面"),
+                "{url}"
+            );
+        }
+        let valid = format!("{BASE}[ui]\nurl='https://[::1]:443/'");
+        assert!(
+            !Manifest::parse(&valid, "demo")
+                .unwrap()
+                .ui
+                .unwrap()
+                .auto_open
+        );
+        let text = format!("{BASE}{BOOL}[[action]]\nid='reset'\nlabel='重置'");
+        for section in ["[[setting]]", "[[toggle]]", "[[action]]"] {
+            let invalid = text.replace(section, &format!("{section}\ngroup='  '"));
+            assert!(
+                Manifest::parse(&invalid, "demo")
+                    .unwrap_err()
+                    .contains("分组")
+            );
+        }
+    }
+
     #[test]
     fn 按扩展名推断yaml() {
         // 场景：两种 YAML 后缀都推断为 yaml，显式格式优先且错误拼写无效

@@ -1,4 +1,28 @@
 #[test]
+fn 命令行查看和打开界面() {
+    // 场景：未声明界面时打开命令给出原因，声明后详情的文本和 JSON 都给出地址。
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("aineo.toml");
+    let base =
+        "id='demo'\nname='样例'\n[run]\nprogram='demo.exe'\ncwd='app'\n[source]\nkind='copy'\n";
+    fs::write(&manifest, base).unwrap();
+    let output = aineo(tmp.path(), &["open", "demo"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("没有声明界面地址"));
+    fs::write(manifest, format!("{base}[ui]\nurl='https://localhost/'")).unwrap();
+    let output = aineo(tmp.path(), &["info", "demo"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("界面地址：https://localhost/"));
+    let info = json_output(tmp.path(), &["info", "demo", "--json"]);
+    assert_eq!(
+        info["ui"],
+        json!({"url":"https://localhost/","auto_open":false})
+    );
+}
+
+#[test]
 fn 命令行写入越界被拒绝() {
     // 场景：命令行写 999 超过清单上限，非零退出并提示数值越界（issue #011）
     let tmp = tempfile::tempdir().unwrap();

@@ -245,6 +245,7 @@ pub(crate) fn install_with_manifest(
             name: entry.name.unwrap_or_else(|| name.to_owned()),
             version,
             category: entry.category,
+            ui: None,
             homepage: Some(format!("https://github.com/{repo}")),
             tags: entry.tags,
             description: entry.description,
@@ -258,6 +259,7 @@ pub(crate) fn install_with_manifest(
             manifest.toggle = m.toggle;
             manifest.action = m.action;
             manifest.api = m.api;
+            manifest.ui = m.ui;
             manifest.tray = m.tray;
             manifest.category = m.category.or(manifest.category);
             manifest.homepage = m.homepage.or(manifest.homepage);

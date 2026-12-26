@@ -31,6 +31,7 @@ pub struct Item {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemKind {
+    OpenUi,
     Launch,
     Stop,
     Toggle {
@@ -80,7 +81,7 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
                 false
             }
         };
-        if !running && m.toggle.is_empty() && m.action.is_empty() {
+        if !running && m.ui.is_none() && m.toggle.is_empty() && m.action.is_empty() {
             continue;
         }
         let adapted = m.tray;
@@ -89,7 +90,15 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
         } else {
             format!("{}（未适配）", m.name)
         };
-        let mut items = vec![Item {
+        let mut items = Vec::new();
+        if m.ui.is_some() {
+            items.push(Item {
+                label: "打开界面".into(),
+                enabled: true,
+                kind: ItemKind::OpenUi,
+            });
+        }
+        items.push(Item {
             label: if running { "停止" } else { "启动" }.into(),
             enabled: true,
             kind: if running {
@@ -97,7 +106,7 @@ pub fn menu_with_host(home: &Home, host: &dyn toggle::Host) -> Vec<TrayApp> {
             } else {
                 ItemKind::Launch
             },
-        }];
+        });
         match settings::describe_with_host(home, host, &id) {
             Ok(view) => append_features(&mut items, view, adapted, &id),
             Err(e) => eprintln!("无法读取软件「{id}」的托盘功能：{e}"),

@@ -273,6 +273,8 @@ enum Command {
         #[arg(long)]
         purge: bool,
     },
+    /// 打开软件声明的界面，必要时先启动软件
+    Open { id: String },
     /// 启动软件，默认在后台运行
     Run {
         id: String,
@@ -851,6 +853,9 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(url) = m.homepage {
                     println!("主页：{url}");
                 }
+                if let Some(ui) = m.ui {
+                    println!("界面地址：{}", ui.url);
+                }
                 if !m.tags.is_empty() {
                     println!("标签：{}", m.tags.join("、"));
                 }
@@ -899,6 +904,10 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             println!("已卸载：{id}");
         }
+        Command::Open { id } => {
+            aineo_core::ui::open(&home, &id, open_url)?;
+            println!("已打开界面：{id}");
+        }
         Command::Run { id, wait } => {
             let mode = if wait { Mode::Wait } else { Mode::Detached };
             match activity::record_result(&home, &id, "launch", launch::launch(&home, &id, mode))? {
@@ -910,6 +919,29 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
             activity::record_result(&home, &id, "stop", launch::stop(&home, &id))?;
             println!("已停止：{id}");
         }
+    }
+    Ok(())
+}
+
+fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = {
+        let root = std::env::var_os("SystemRoot").ok_or("找不到 Windows 系统目录")?;
+        let system = std::path::Path::new(&root).join("System32");
+        let mut cmd = std::process::Command::new(system.join("rundll32.exe"));
+        cmd.current_dir(system).arg("url.dll,FileProtocolHandler");
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("/usr/bin/open");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    let status = command
+        .arg(url)
+        .status()
+        .map_err(|e| format!("调用系统浏览器失败：{e}"))?;
+    if !status.success() {
+        return Err(format!("调用系统浏览器失败：{status}"));
     }
     Ok(())
 }

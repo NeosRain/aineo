@@ -163,6 +163,59 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 
 原有 `local` 和 `copy` 清单无需迁移。旧草案的单字段 `entry` 应拆为 `[run]` 下的三个字段。扫描时跳过安装暂存目录 `.staging-<id>`，遇到无效清单时仍列出文件夹名和原因，其他软件正常显示。
 
+## 界面地址与分组
+
+`[ui]` 可省略。声明后，`url` 必填，须为带主机名且不含用户名或密码的 HTTP 或 HTTPS 网址。`homepage` 指向项目主页，`ui.url` 指向软件的管理界面。用 `aineo info <id>` 查看地址，用 `aineo open <id>` 或详情页、托盘里的「打开界面」访问。
+
+aineo 直接探测主机的 TCP 端口（HTTP 默认 80，HTTPS 默认 443）。能连上就打开网址。连不上且软件未运行时先启动入口，运行中只等待。若入口会自行打开界面，填 `auto_open = true`（默认 `false`），本次由 aineo 启动时只等就绪，避免重复打开。30 秒仍连不上时请检查运行日志。
+
+`[[toggle]]`、`[[setting]]` 和 `[[action]]` 都可写 `group`，去掉首尾空白后不能为空。详情页依次查看开关、设置项、操作，按组名首次出现的顺序生成卡片。未分组的操作放在标题下，未分组的开关与设置项放在「设置」卡片。旧清单无需迁移。
+
+以下为 `apps/collector/aineo.toml` 的完整示例。
+
+```toml
+id = "collector"
+name = "采集助手"
+homepage = "https://example.org/collector"
+
+[run]
+program = "collector.exe"
+cwd = "app"
+
+[source]
+kind = "copy"
+
+[ui]
+url = "http://127.0.0.1:18764/"
+auto_open = false
+
+[[config]]
+id = "prefs"
+path = "config/prefs.json"
+
+[[toggle]]
+id = "worker"
+label = "后台采集"
+controls = ["process"]
+group = "采集来源"
+
+[[setting]]
+id = "feed"
+label = "采集订阅源"
+config = "prefs"
+key = "feed.enabled"
+type = "bool"
+apply = "hot"
+group = "采集来源"
+
+[[action]]
+id = "sync"
+label = "立即同步"
+help = "检查订阅源中的新内容"
+args = ["--sync"]
+group = "采集来源"
+```
+
 ## 配置文件和设置项
 
 `[[config]]` 的 `format` 支持 `json`、`toml`、`ini`、`yaml`。省略时按 `path` 的扩展名推断，`.yaml` 和 `.yml` 都对应 `yaml`。例如要修改 `config/ui.yml` 中第一项的显示状态，可以声明以下设置项。

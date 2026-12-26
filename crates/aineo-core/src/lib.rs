@@ -28,6 +28,7 @@ pub mod settings;
 pub mod setup;
 pub mod toggle;
 pub mod tray;
+pub mod ui;
 pub mod updates;
 
 /// 当前版本号，与工作区 Cargo.toml 一致。

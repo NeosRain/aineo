@@ -1,5 +1,10 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
+  open_ui:"打开界面", openingUi:"正在打开…", technical:"技术信息",
+  moreHint:"配置方案、软件信息、动态", technicalHint:"配置文件、位置、入口、日志",
+  groupOn:"已开启", groupOff:"已关闭", groupAllOn:"{n} 个都开着", groupAllOff:"{n} 个都关着",
+  groupSomeOn:"{on}/{n} 开着", groupSettings:"{n} 项设置", groupActions:"{n} 个操作",
+  readCardsFailed:"读取展开状态失败", saveCardsFailed:"保存展开状态失败",
   profiles:"配置方案", exportProfile:"导出方案", applyProfile:"套用方案", recommended:"推荐方案",
   undoProfile:"撤回", profileName:"方案名称", profileHint:"选择文件，或将 .aineo-profile 文件拖入窗口",
   noProfiles:"暂无推荐方案", noValues:"暂无可导出的设置值", profileSaved:"已请求保存方案文件",

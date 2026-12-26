@@ -83,6 +83,7 @@ pub fn window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[derive(Clone)]
 enum Command {
+    OpenUi,
     Launch,
     Stop,
     Toggle(String, bool),
@@ -147,6 +148,7 @@ fn native_menu(
                 }
                 kind => {
                     let (cmd, check) = match kind {
+                        ItemKind::OpenUi => (Command::OpenUi, None),
                         ItemKind::Launch => (Command::Launch, None),
                         ItemKind::Stop => (Command::Stop, None),
                         ItemKind::Toggle { key, checked } => {
@@ -223,15 +225,18 @@ pub(super) fn refresh(app: &AppHandle) {
 
 fn execute(app: &AppHandle, id: &str, cmd: Command) -> Result<(), String> {
     let home = app.state::<Home>();
-    if !matches!(cmd, Command::Launch | Command::Stop | Command::Detail)
-        && !registry::info(&home, id)
-            .map_err(|e| e.to_string())?
-            .manifest
-            .tray
+    if !matches!(
+        cmd,
+        Command::OpenUi | Command::Launch | Command::Stop | Command::Detail
+    ) && !registry::info(&home, id)
+        .map_err(|e| e.to_string())?
+        .manifest
+        .tray
     {
         return Err(format!("软件「{id}」未适配托盘托管"));
     }
     match cmd {
+        Command::OpenUi => api::open_ui(&home, id)?,
         Command::Launch => api::launch(&home, id)?,
         Command::Stop => api::stop(&home, id)?,
         Command::Detail => {
