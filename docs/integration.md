@@ -11,7 +11,7 @@
 | `[run]`、`[source]` | `program` 相对 `cwd` 或由 PATH 查找，`args` 逐项传参。自带本体用 `kind="copy"` 和 `cwd="app"`，原地登记用 `local` 和绝对路径。 |
 | `[[config]]` | `path` 相对软件文件夹或为绝对路径。可用 `{dir}`、`{app}`、`%APPDATA%`、`%LOCALAPPDATA%`、`%USERPROFILE%`、`%PROGRAMDATA%`。按扩展名推断 `format`（json、toml、ini、yaml），`.yaml` 和 `.yml` 均推断为 `yaml`。`apply` 默认 restart，支持 hot。只写这一段即可编辑原文。 |
 | `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML/YAML 用点分路径，如 `items.0.name`。YAML 只改单文档中已有的标量，避开锚点和别名。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。 |
-| `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项，process 默认查找入口，可用 `process` 指定路径。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
+| `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项。process 默认查找入口，用 `run.args` 识别。可用 `process` 指定程序，用字符串数组 `process_args` 指定识别参数，写了就按它核对，两者均支持路径变量。**共用解释器必须在对应的参数数组中写明脚本**，以免误停其他软件。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
 ## 配置方案

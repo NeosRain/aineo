@@ -3,6 +3,7 @@ pub(crate) mod system;
 use crate::{
     activity,
     home::Home,
+    launch::matching,
     manifest::{Autostart, Control, Toggle},
     migrate,
     registry::{self, App, Result, invalid},
@@ -11,13 +12,20 @@ use crate::{
 use std::path::{Path, PathBuf};
 pub use system::SystemHost;
 
+#[derive(Clone, Default)]
+pub struct Candidate {
+    pub pid: u32,
+    pub started_at: u64,
+    /// 不含程序名。None 表示无法读取命令行。
+    pub args: Option<Vec<std::ffi::OsString>>,
+    pub cwd: Option<PathBuf>,
+    pub has_exe: bool,
+}
+
 pub trait Host {
-    fn processes(&self, exe: &Path) -> Result<Vec<u32>>;
+    /// 按程序路径列出候选。仅名称一致但读不到路径时，标记 has_exe = false。
+    fn processes(&self, exe: &Path) -> Result<Vec<Candidate>>;
     fn kill(&self, pid: u32) -> Result<()>;
-    /// 只按完整路径匹配。返回 PID 和启动时间，无法提供时间时为 0。
-    fn external_process(&self, exe: &Path) -> Result<Option<(u32, u64)>> {
-        Ok(self.processes(exe)?.into_iter().next().map(|pid| (pid, 0)))
-    }
     fn kill_tree(&self, pid: u32) -> Result<()> {
         self.kill(pid)
     }
@@ -57,13 +65,35 @@ fn program(app: &App, process: Option<&str>) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn process_target(app: &App, host: &dyn Host, t: &Toggle) -> Result<(PathBuf, Vec<Candidate>)> {
+    let resolve = |process| -> Result<PathBuf> {
+        let path = program(app, process)?;
+        if path.try_exists().map_err(registry::io_error(&path))? {
+            registry::canonicalize(&path).map_err(registry::io_error(&path))
+        } else {
+            Ok(path)
+        }
+    };
+    let exe = resolve(t.process.as_deref())?;
+    let expanded;
+    let args: &[String] = if let Some(args) = &t.process_args {
+        expanded = args
+            .iter()
+            .map(|a| settings::expand(&app.dir, a))
+            .collect::<Result<Vec<_>>>()?;
+        &expanded
+    } else if t.process.is_none() || matching::same_path(&exe, &resolve(None)?) {
+        &app.manifest.run.args
+    } else {
+        &[]
+    };
+    let found = matching::processes(app, host, &exe, args, true)?;
+    Ok((exe, found))
+}
+
 pub(crate) fn running(app: &App, host: &dyn Host) -> Result<bool> {
     for t in &app.manifest.toggle {
-        if t.controls.contains(&Control::Process)
-            && !host
-                .processes(&program(app, t.process.as_deref())?)?
-                .is_empty()
-        {
+        if t.controls.contains(&Control::Process) && !process_target(app, host, t)?.1.is_empty() {
             return Ok(true);
         }
     }
@@ -71,11 +101,7 @@ pub(crate) fn running(app: &App, host: &dyn Host) -> Result<bool> {
 }
 fn status(app: &App, host: &dyn Host, t: &Toggle, control: Control) -> Result<Option<bool>> {
     match control {
-        Control::Process => Ok(Some(
-            !host
-                .processes(&program(app, t.process.as_deref())?)?
-                .is_empty(),
-        )),
+        Control::Process => Ok(Some(!process_target(app, host, t)?.1.is_empty())),
         Control::Autostart => {
             let source = t.autostart.as_ref().unwrap();
             if migrate::managed(app, source)? {
@@ -128,14 +154,13 @@ pub(crate) fn view(app: &App, host: &dyn Host, t: &Toggle) -> ToggleView {
 }
 
 fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Result<()> {
-    let exe = program(app, t.process.as_deref())?;
-    let pids = host.processes(&exe)?;
+    let (exe, candidates) = process_target(app, host, t)?;
     let task = match &t.autostart {
         Some(source @ Autostart::Schtask(task)) if !migrate::managed(app, source)? => Some(task),
         _ => None,
     };
     if on {
-        if !pids.is_empty() {
+        if !candidates.is_empty() {
             return Ok(());
         }
         return match task {
@@ -143,8 +168,8 @@ fn process(home: &Home, host: &dyn Host, app: &App, t: &Toggle, on: bool) -> Res
             None => host.launch(home, &app.manifest.id),
         };
     }
-    for pid in pids {
-        if let Err(error) = host.kill(pid) {
+    for candidate in candidates {
+        if let Err(error) = host.kill(candidate.pid) {
             let reason = if let Some(name) = task {
                 match host.task(name, false) {
                     Ok(()) => return Ok(()),
@@ -252,7 +277,169 @@ pub fn set(home: &Home, host: &dyn Host, id: &str, key: &str, on: bool) -> Resul
 pub(crate) mod tests {
     use super::*;
     use crate::{backup, fixtures::*, settings};
-    use std::cell::Cell;
+    use std::{
+        cell::{Cell, RefCell},
+        fs,
+    };
+
+    pub fn interpreter(args: &[&str], extra: &str) -> (tempfile::TempDir, Home, PathBuf, Fake) {
+        let (tmp, home, dir) = app("");
+        let cwd = dir.join("app");
+        let exe = tmp.path().join("shared.exe");
+        fs::write(&exe, []).unwrap();
+        for name in ["main.cmd", "other.cmd"] {
+            fs::write(cwd.join(name), []).unwrap();
+        }
+        let manifest = BASE.replace(
+            "\"demo.exe\"",
+            &format!(
+                "{}\nargs={args:?}",
+                toml::Value::String(exe.display().to_string())
+            ),
+        );
+        fs::write(dir.join("aineo.toml"), format!("{manifest}{extra}")).unwrap();
+        let host = Fake::running_at(registry::canonicalize(exe).unwrap());
+        (tmp, home, cwd, host)
+    }
+
+    pub fn candidate(pid: u32, cwd: &Path, args: &[&str]) -> Candidate {
+        Candidate {
+            pid,
+            started_at: pid.into(),
+            args: Some(args.iter().map(Into::into).collect()),
+            cwd: Some(cwd.into()),
+            has_exe: true,
+        }
+    }
+
+    #[test]
+    fn 进程开关只认自己的脚本() {
+        // 场景：共用解释器有其他脚本运行，默认和显式指定入口的开关只识别、停止本软件（issue #014）
+        for explicit in [false, true] {
+            let (tmp, h, cwd, host) = interpreter(&["main.cmd"], PROCESS);
+            if explicit {
+                let path = h.apps_dir().join("demo/aineo.toml");
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(
+                    path,
+                    format!(
+                        "{text}process='{}'",
+                        tmp.path().join("shared.exe").display()
+                    ),
+                )
+                .unwrap();
+            }
+            host.candidates
+                .replace(vec![candidate(1, &cwd, &["other.cmd"])]);
+            assert_eq!(
+                settings::describe_with_host(&h, &host, "demo")
+                    .unwrap()
+                    .toggles[0]
+                    .state,
+                "off"
+            );
+            host.candidates
+                .borrow_mut()
+                .push(candidate(2, &cwd, &["main.cmd"]));
+            assert_eq!(
+                settings::describe_with_host(&h, &host, "demo")
+                    .unwrap()
+                    .toggles[0]
+                    .state,
+                "on"
+            );
+            assert_eq!(set(&h, &host, "demo", "power", false).unwrap().state, "off");
+            assert_eq!(host.pids(), [1]);
+        }
+    }
+
+    #[test]
+    fn 同一解释器的开关可指定另一个脚本() {
+        // 场景：入口拉起后台服务后退出，开关用 process_args 指向服务脚本，只识别和停止服务（issue #014）
+        let (tmp, h, cwd, host) = interpreter(&["main.cmd"], PROCESS);
+        let path = h.apps_dir().join("demo/aineo.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            format!(
+                "{text}process='{}'\nprocess_args=['other.cmd']",
+                tmp.path().join("shared.exe").display()
+            ),
+        )
+        .unwrap();
+        let state = || {
+            settings::describe_with_host(&h, &host, "demo")
+                .unwrap()
+                .toggles[0]
+                .state
+        };
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["main.cmd"])]);
+        assert_eq!(state(), "off");
+        host.candidates
+            .borrow_mut()
+            .push(candidate(2, &cwd, &["other.cmd", "--quiet"]));
+        assert_eq!(state(), "on");
+        assert_eq!(set(&h, &host, "demo", "power", false).unwrap().state, "off");
+        assert_eq!(host.pids(), [1]);
+    }
+
+    #[test]
+    fn 进程开关可声明参数() {
+        // 场景：开关指定其他解释器时按展开后的参数识别，只写 process_args 则清单报错（issue #014）
+        let (_tmp, h, cwd, host) = interpreter(
+            &[],
+            &format!("{PROCESS}process='{{dir}}/worker.exe'\nprocess_args=['{{app}}/main.cmd']"),
+        );
+        let exe = h.apps_dir().join("demo/worker.exe");
+        fs::write(&exe, []).unwrap();
+        let host = Fake {
+            exe: Some(exe),
+            ..host
+        };
+        host.candidates.replace(vec![
+            candidate(1, &cwd, &["other.cmd"]),
+            candidate(2, &cwd, &["main.cmd"]),
+        ]);
+        assert_eq!(set(&h, &host, "demo", "power", false).unwrap().state, "off");
+        assert_eq!(host.pids(), [1]);
+        for args in ["[]", "['main.cmd']"] {
+            let (_tmp, h, _) = app(&format!("{PROCESS}process_args={args}"));
+            let error = registry::info(&h, "demo").unwrap_err().to_string();
+            assert!(
+                error.contains("process_args") && error.contains("power"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn 只有无参数开关能按进程名匹配() {
+        // 场景：读不到完整程序路径，外部状态和带参开关不认，无参数开关保留按名称匹配（issue #014）
+        for args in [vec![], vec!["main.cmd"]] {
+            let (_tmp, h, cwd, host) = interpreter(&args, PROCESS);
+            let mut process = candidate(1, &cwd, &["main.cmd"]);
+            process.has_exe = false;
+            host.candidates.replace(vec![process]);
+            assert!(
+                !crate::launch::try_status_with_host(&h, &host, "demo")
+                    .unwrap()
+                    .is_running()
+            );
+            let view = settings::describe_with_host(&h, &host, "demo").unwrap();
+            assert_eq!(
+                view.toggles[0].state,
+                if args.is_empty() { "on" } else { "off" }
+            );
+            set(&h, &host, "demo", "power", false).unwrap();
+            if args.is_empty() {
+                assert!(host.pids().is_empty());
+            } else {
+                assert_eq!(host.pids(), [1]);
+            }
+        }
+    }
+
     #[test]
     fn 最高权限任务先查后做() {
         // 场景：普通权限关闭最高权限任务，提示接管且未停止进程（issue #008）
@@ -350,18 +537,23 @@ controls=["process"]
     }
     pub struct Fake {
         exe: Option<PathBuf>,
+        pub candidates: RefCell<Vec<Candidate>>,
         running: Cell<bool>,
         enabled: Cell<bool>,
         denied: bool,
         highest: bool,
         fail_change: bool,
         stopped: Cell<bool>,
-        pub run: std::cell::RefCell<Option<(String, String)>>,
+        pub run: RefCell<Option<(String, String)>>,
     }
     impl Fake {
+        pub fn pids(&self) -> Vec<u32> {
+            self.candidates.borrow().iter().map(|p| p.pid).collect()
+        }
         pub fn new(on: bool, denied: bool) -> Self {
             Self {
                 exe: None,
+                candidates: Default::default(),
                 running: Cell::new(on),
                 enabled: Cell::new(on),
                 denied,
@@ -382,20 +574,29 @@ controls=["process"]
         }
     }
     impl Host for Fake {
-        fn processes(&self, exe: &Path) -> Result<Vec<u32>> {
+        fn processes(&self, exe: &Path) -> Result<Vec<Candidate>> {
             let matches = self.exe.as_deref().is_none_or(|target| target == exe);
             Ok(if self.running.get() && matches {
-                vec![42]
+                if self.candidates.borrow().is_empty() {
+                    vec![Candidate {
+                        pid: 42,
+                        has_exe: true,
+                        ..Default::default()
+                    }]
+                } else {
+                    self.candidates.borrow().clone()
+                }
             } else {
                 vec![]
             })
         }
-        fn kill(&self, _: u32) -> Result<()> {
+        fn kill(&self, pid: u32) -> Result<()> {
             if self.denied {
                 return Err(invalid(Path::new("demo"), "拒绝访问"));
             }
             self.stopped.set(true);
-            self.running.set(false);
+            self.candidates.borrow_mut().retain(|p| p.pid != pid);
+            self.running.set(!self.candidates.borrow().is_empty());
             Ok(())
         }
         fn can_change_task(&self, _: &str) -> Result<bool> {
