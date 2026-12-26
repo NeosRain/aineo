@@ -347,6 +347,7 @@ dialog.migration { width: min(500px, 90vw); max-height: 85vh; overflow-y: auto; 
 .hotkey-page-header h1 { flex: 1 1 120px; }
 .hotkey-search { width: min(320px, 100%); margin-left: auto; }
 .hotkeys-page .tabs { margin-top: 0; }
+.hotkeys-list-view, .hotkeys-keyboard-view { display: flex; flex-direction: column; gap: 12px; }
 .hotkey-view-switch, .hotkey-keyboard-groups { display: flex; flex-wrap: wrap; gap: 6px; }
 .hotkey-view-switch button { height: 28px; }
 .shell .hotkey-filters button[aria-pressed=true],
