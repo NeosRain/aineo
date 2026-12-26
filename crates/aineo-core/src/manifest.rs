@@ -237,6 +237,8 @@ pub struct Setting {
     #[serde(rename = "type")]
     pub kind: Kind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
@@ -385,6 +387,11 @@ impl Manifest {
             if s.kind == Kind::Bool && s.bool_text(true) == s.bool_text(false) {
                 return Err(format!("设置项「{}」的布尔值不能相同", s.id));
             }
+            if let Some(value) = &s.default
+                && let Some(reason) = crate::settings::problem(s, value)
+            {
+                return Err(format!("设置项「{}」的默认值{reason}", s.id));
+            }
         }
         for t in &self.toggle {
             if t.process_args.is_some() && t.process.is_none() {
@@ -427,6 +434,38 @@ impl Manifest {
 mod tests {
     use super::*;
     use crate::fixtures::*;
+
+    #[test]
+    fn 默认值不合法时指出设置项() {
+        // 场景：默认值类型不对、越界或不在选项里，清单指出设置项和原因，不显示原值（issue #017）
+        for (kind, extra, raw, reason) in [
+            ("bool", "", "'wrong-type'", "应为布尔值"),
+            ("number", "max=10", "9876", "数值越界"),
+            (
+                "select",
+                "options=[{value='a',label='甲'}]",
+                "'invalid-option'",
+                "不在可选值中",
+            ),
+        ] {
+            let text = format!(
+                "{BASE}{RAW}[[setting]]\nid='sample'\nconfig='data'\nkey='x'\nlabel='示例'\ntype='{kind}'\n{extra}\ndefault={raw}"
+            );
+            let err = Manifest::parse(&text, "demo").unwrap_err();
+            assert!(
+                err.contains(&format!("设置项「sample」的默认值{reason}")),
+                "{err}"
+            );
+            assert!(!err.contains(raw.trim_matches('\'')));
+        }
+        let old = Manifest::parse(&format!("{BASE}{BOOL}"), "demo").unwrap();
+        assert!(
+            serde_json::to_value(old).unwrap()["setting"][0]
+                .get("default")
+                .is_none()
+        );
+    }
+
     #[test]
     fn 旧清单没有界面和分组照常解析() {
         // 场景：旧清单省略界面和分组，解析成功，三种视图都保留空分组字段。

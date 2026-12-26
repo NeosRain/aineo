@@ -15,9 +15,9 @@ const data: AppSettings = {
     parts: [{ error: "自启状态未知" }] }],
   configs: [{ id: "a", path: "a.json", exists: true, error: null, settings: [
     { id: "text", label: "<热键>", kind: "text", help: "输入热键", group: "快捷方式", value: "Alt",
-      order: 1, min: null, max: null, options: [] },
+      order: 1, is_default: false, min: null, max: null, options: [] },
     { id: "other", label: "模式", kind: "select", help: null, group: "热键", value: 1,
-      order: 2, min: null, max: null, options: [{ label: "热键选项", value: 1 }] },
+      order: 2, is_default: false, min: null, max: null, options: [{ label: "热键选项", value: 1 }] },
   ] }],
   actions: [{ id: "action", label: "热键操作", help: null, group: null }],
 };

@@ -396,6 +396,35 @@ fn 像凭据的设置提醒核对() {
 }
 
 #[test]
+fn 有默认值的设置不提醒缺失() {
+    // 场景：文件未生成仍提醒，生成后只列出没默认值的缺项，补齐后不再提醒（issue #017）
+    let extra = RAW.to_owned()
+        + &setting("flag", "data", "flag", "可见", "bool")
+        + "default=true\n"
+        + &setting("name", "data", "name", "名称", "text");
+    let (_tmp, h, dir) = demo(&extra);
+    let path = dir.join("config/data.json");
+    let problems = || {
+        inspect(&h)
+            .findings
+            .into_iter()
+            .filter(|f| f.at == "config.data")
+            .map(|f| f.problem)
+            .collect::<Vec<_>>()
+    };
+    assert!(problems()[0].contains("还没生成"));
+    fs::write(&path, "{}").unwrap();
+    assert_eq!(
+        problems(),
+        ["配置文件「config/data.json」中找不到设置项：名称"]
+    );
+    fs::write(&path, r#"{"name":"示例"}"#).unwrap();
+    assert!(problems().is_empty());
+    fs::write(&path, r#"{"name":"示例","flag":"wrong"}"#).unwrap();
+    assert!(locations(&inspect(&h), Level::Must).contains(&"setting.flag"));
+}
+
+#[test]
 fn 配置没生成或找不到设置项() {
     // 场景：缺文件或多个键时每个文件只报一条，列出缺项名称，忽略 null。
     let extra = RAW.to_owned()

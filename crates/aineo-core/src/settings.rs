@@ -48,6 +48,7 @@ pub struct SettingView {
     pub options: Vec<Choice>,
     pub apply: Apply,
     pub value: Value,
+    pub is_default: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct ActionView {
@@ -124,14 +125,38 @@ pub(crate) fn read(path: &Path) -> Result<Option<String>> {
 pub(crate) fn parse(path: &Path, c: &ConfigFile, text: Option<&str>) -> Result<Document> {
     Document::parse(&c.format, text).map_err(|e| invalid(path, e))
 }
+// 只用于展示和开关状态。配置方案仍通过 Document::get 读取文件原值。
+fn effective(doc: Option<&Document>, s: &Setting) -> (Value, bool) {
+    let Some(default) = &s.default else {
+        // 旧清单照常显示能读出的原值。
+        return (doc.and_then(|d| d.get(s)).unwrap_or(Value::Null), false);
+    };
+    match doc.and_then(|d| d.lookup(s)) {
+        Some(Err(_)) => (Value::Null, false),
+        None | Some(Ok(Value::Null)) => (default.clone(), true),
+        // 只核对类型，范围和选项由体检报告，保留能读出的实际值。
+        Some(Ok(value)) => {
+            let readable = match s.kind {
+                Kind::Bool => value.is_boolean(),
+                Kind::Number => value.is_number(),
+                Kind::Text => value.is_string(),
+                Kind::Select => value.is_boolean() || value.is_number() || value.is_string(),
+            };
+            (if readable { value } else { Value::Null }, false)
+        }
+    }
+}
+
 pub(crate) fn boolean(app: &App, id: &str) -> Result<Option<bool>> {
     let s = setting(app, id)?;
     let c = config(app, &s.config)?;
     let path = config_path(app, c)?;
     let text = read(&path)?;
-    Ok(parse(&path, c, text.as_deref())?
-        .get(s)
-        .and_then(|v| v.as_bool()))
+    let doc = text
+        .as_deref()
+        .map(|text| parse(&path, c, Some(text)))
+        .transpose()?;
+    Ok(effective(doc.as_ref(), s).0.as_bool())
 }
 pub fn describe(home: &Home, id: &str) -> Result<AppSettings> {
     describe_with_host(home, &SystemHost, id)
@@ -160,18 +185,26 @@ pub fn describe_with_host(home: &Home, host: &dyn Host, id: &str) -> Result<AppS
             .iter()
             .enumerate()
             .filter(|(_, s)| s.config == c.id)
-            .map(|(order, s)| SettingView {
-                order,
-                id: s.id.clone(),
-                label: s.label.clone(),
-                help: s.help.clone(),
-                group: s.group.clone(),
-                kind: s.kind,
-                min: s.min,
-                max: s.max,
-                options: s.options.clone(),
-                apply: s.apply.unwrap_or(c.apply),
-                value: doc.as_ref().and_then(|d| d.get(s)).unwrap_or(Value::Null),
+            .map(|(order, s)| {
+                let (value, is_default) = if error.is_some() {
+                    (Value::Null, false)
+                } else {
+                    effective(doc.as_ref(), s)
+                };
+                SettingView {
+                    order,
+                    id: s.id.clone(),
+                    label: s.label.clone(),
+                    help: s.help.clone(),
+                    group: s.group.clone(),
+                    kind: s.kind,
+                    min: s.min,
+                    max: s.max,
+                    options: s.options.clone(),
+                    apply: s.apply.unwrap_or(c.apply),
+                    value,
+                    is_default,
+                }
             })
             .collect();
         configs.push(ConfigView {
@@ -341,6 +374,95 @@ mod tests {
     use super::*;
     use crate::fixtures::*;
     use serde_json::json;
+
+    #[test]
+    fn 没写进文件时用默认值() {
+        // 场景：四种格式缺文件、缺键或值为 null 时只读默认值，坏值和坏文件不回退（issue #017）
+        let boolean = BOOL.replace("[[toggle]]", "default=true\n[[toggle]]");
+        let number = format!("{RAW}{NUM}max=100\ndefault=42\n").replace(".json", ".toml");
+        let select = format!("{INI}default='wifi'\n");
+        let text = format!("{RAW}{NUM}default='早晨'\n")
+            .replace(".json", ".yaml")
+            .replace("number", "text");
+        for (extra, file, missing, expected) in [
+            (&boolean, "data.json", "{}", json!(true)),
+            (&number, "data.toml", "[[items]]\nx=1\n", json!(42)),
+            (&select, "ui.ini", "[connection]\nport=42\n", json!("wifi")),
+            (&text, "data.yaml", "items: [{}]\n", json!("早晨")),
+        ] {
+            let (_tmp, h, dir) = app(extra);
+            let path = dir.join("config").join(file);
+            let read_setting = || {
+                let view = describe(&h, "demo").unwrap();
+                let c = &view.configs[0];
+                assert_eq!(c.error, None);
+                assert_eq!(c.settings[0].value, expected, "{file}");
+                assert!(c.settings[0].is_default, "{file}");
+            };
+            read_setting();
+            assert!(!path.try_exists().unwrap());
+            fs::write(&path, missing).unwrap();
+            read_setting();
+            assert_eq!(fs::read(&path).unwrap(), missing.as_bytes());
+        }
+
+        let ini = boolean
+            .replace("data.json", "data.ini")
+            .replace("key=\"visible\"", "key=\"ui.visible\"");
+        for (extra, contents, value, default, error) in [
+            (&boolean, r#"{"visible":null}"#, json!(true), true, false),
+            (&boolean, r#"{"visible":"yes"}"#, Value::Null, false, false),
+            (&boolean, "{", Value::Null, false, true),
+            (&ini, "[ui]\nvisible=unknown\n", Value::Null, false, false),
+            (&number, "[[items]]\nn=nan\n", Value::Null, false, false),
+            (&number, "[[items]]\nn=101\n", json!(101), false, false),
+            (&text, "items: [{n: null}]\n", json!("早晨"), true, false),
+        ] {
+            let (_tmp, h, _) = app(extra);
+            let path = describe(&h, "demo").unwrap().configs.remove(0).path;
+            fs::write(&path, contents).unwrap();
+            let view = describe(&h, "demo").unwrap();
+            let c = &view.configs[0];
+            assert_eq!(c.error.is_some(), error);
+            assert_eq!(c.settings[0].value, value, "{contents}");
+            assert_eq!(c.settings[0].is_default, default, "{contents}");
+            assert_eq!(fs::read(path).unwrap(), contents.as_bytes());
+        }
+    }
+
+    #[test]
+    fn 配置方案只看写进文件的值() {
+        // 场景：设置项和关联开关仅有默认值时导出为空，预览相同值仍需写入（issue #017）
+        use crate::profile;
+        let (_tmp, h, _) = app(&BOOL.replace("[[toggle]]", "default=true\n[[toggle]]"));
+        let exported = profile::export(&h, "demo", "示例", "", None).unwrap();
+        let mut plan = profile::parse(&exported).unwrap();
+        assert!(plan.settings.is_empty());
+        assert!(plan.toggles.is_empty());
+        plan.settings.insert("visible".into(), json!(true));
+        let rows = profile::preview(&h, "demo", &plan).unwrap();
+        assert_eq!(rows[0].current, Value::Null);
+        assert_eq!(rows[0].status, "change");
+    }
+
+    #[test]
+    fn 改过后不再标默认() {
+        // 场景：设置和关联开关都按默认值开启，关一次写入 false，重新读取不再标默认（issue #017）
+        let (_tmp, h, _) = app(&BOOL.replace("[[toggle]]", "default=true\n[[toggle]]"));
+        let before = describe(&h, "demo").unwrap();
+        assert_eq!(before.toggles[0].state, "on");
+        assert_eq!(before.configs[0].settings[0].value, true);
+        set(&h, "demo", "visible", json!(false)).unwrap();
+        let raw = read_raw(&h, "demo", "data").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&raw).unwrap(),
+            json!({"visible":false})
+        );
+        let after = describe(&h, "demo").unwrap();
+        assert_eq!(after.toggles[0].state, "off");
+        assert_eq!(after.configs[0].settings[0].value, false);
+        assert!(!after.configs[0].settings[0].is_default);
+    }
 
     #[test]
     fn 设置视图保留跨文件的声明顺序() {

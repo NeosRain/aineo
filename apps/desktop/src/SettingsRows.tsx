@@ -131,6 +131,7 @@ function SettingRow({ setting, disabled, save, terms }: {
 
   return <div className="setting-row">
     <Label item={setting} terms={terms}/>
+    {setting.is_default && <span className="setting-default">{t("settingDefault")}</span>}
     {value === null && <span className="setting-help">{t("unset")}</span>}
     {control()}
     {terms && setting.configError && <div role="alert">{setting.configError}</div>}

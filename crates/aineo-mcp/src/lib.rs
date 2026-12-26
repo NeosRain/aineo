@@ -439,7 +439,7 @@ impl Server {
         .await
     }
     #[tool(
-        description = "查看软件设置项、配置文件、开关状态与操作。要关掉某个功能，先找开关 ID，再用 set_toggle",
+        description = "查看软件设置项、配置文件、开关状态与操作。is_default 为真表示值来自清单声明的默认值，还没写进配置文件。要关掉某个功能，先找开关 ID，再用 set_toggle",
         annotations(read_only_hint = true)
     )]
     async fn get_settings(&self, Parameters(a): Parameters<AppId>) -> Result<String, String> {
