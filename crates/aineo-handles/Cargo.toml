@@ -1,0 +1,15 @@
+[package]
+name = "aineo-handles"
+description = "不让 aineo 启动的软件拿到调用方的句柄"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+# 整个仓库只有这里允许 unsafe，所以不沿用工作区的 lints。
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
