@@ -7,7 +7,7 @@
 | CLI | list / info / register / uninstall / run / open / stop / install / update / check / mcp / version | 支持 --json |
 | MCP | `aineo mcp`（stdio），37 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 四批全部合入 |
 | 桌面界面 | 方案 B「列表+常驻详情」、详情页可折叠分组、打开界面、深浅色、自绘标题栏、托盘中枢、API 连接、迁移、分类、Agent 动态、发现页 | 单实例 |
-| 待修 | #017 配置文件里还没写的布尔设置，界面显示成关（做法待和用户对齐） | #001–#016 已修 |
+| 待修 | 无 | #001–#017 已修 |
 | 远端仓库 | NeosRain/aineo（公开，HTTPS 推送） | 打 `v*` 标签由 `.github/workflows/release.yml` 自动发 Release |
 | 软件目录 | NeosRain/aineo-catalog（HTTPS 推送；设备 ~/.ssh/config 有 BOM，SSH 推不了） | 首个条目 ripgrep，真机经目录安装成功 |
 | 一行安装 | `install.ps1` + `aineo setup` + `cargo xtask package` | v0.1.0 已发布，真机 `irm` 安装到临时目录通过 |
@@ -15,5 +15,5 @@
 | 配置方案 | `aineo profile export/preview/apply/undo/list`，桌面详情页「配置方案」，MCP 可套用（记动态、可撤回） | 待真机：桌面拖入 .aineo-profile、导出保存 |
 | 更新检查 | 每天首次打开桌面查一次，列表徽标、托盘「有 N 个更新」；`aineo outdated`；`aineo self-update` | 待下个 Release 后真机验收自我更新 |
 | 界面地址与分组 | 清单 `[ui]`、`group`、`process_args`，`aineo open <id>`，详情页和托盘的「打开界面」 | 待真机：装上新版后看桌面和托盘效果；现有软件的清单还没写这些字段 |
-| 接入体检 | `aineo check [<ID>]`，只读检查清单，指出哪里要改 | 真机 10 个软件：1 个必须改，3 个只有建议，6 个没问题；4 个软件的设置已分组 |
+| 接入体检 | `aineo check [<ID>]`，只读检查清单，指出哪里要改 | 真机 10 个软件：1 个必须改，2 个只有建议，7 个没问题；4 个软件的设置已分组，1 个已补默认值 |
 | 搜索设置项 | 「我的软件」搜索框同时搜软件、设置项和开关，右侧直接改；需重启的在软件名旁提示 | 待真机：装上新版后改一项设置、点一次重启 |

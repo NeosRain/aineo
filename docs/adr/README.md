@@ -14,3 +14,4 @@
 | [0008](0008-handle-inheritance.md) | 一启动就切断句柄继承，unsafe 只放在一个小 crate 里 | 已接受 |
 | [0009](0009-integration-check.md) | 接入体检只报告不改，问题分两级 | 已接受 |
 | [0010](0010-bundled-args.md) | 自带程序的入口参数带了值，就核对参数 | 已接受 |
+| [0011](0011-setting-default.md) | 默认值由清单声明，读值时直接给生效值 | 已接受 |
