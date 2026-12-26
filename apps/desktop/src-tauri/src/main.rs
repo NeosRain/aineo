@@ -8,6 +8,7 @@ mod tray;
 use aineo_core::{
     action, activity, catalog,
     home::{Home, resolve_home},
+    hotkeys,
     install::InstallOptions,
     migrate, prefs, profile,
     registry::{self, RegisterOptions},
@@ -458,6 +459,38 @@ async fn run_action(
 }
 
 #[tauri::command]
+async fn hotkeys_overview(home: State<'_, Home>) -> Result<hotkeys::Overview, String> {
+    blocking(home, |home| Ok(api::hotkeys_overview(home))).await
+}
+
+#[tauri::command]
+async fn hotkeys_check(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    combos: Vec<hotkeys::Combo>,
+) -> Result<Vec<hotkeys::Row>, String> {
+    blocking(home, move |home| {
+        api::hotkeys_check(home, &id, &key, &combos)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn hotkeys_assign(
+    home: State<'_, Home>,
+    id: String,
+    key: String,
+    combos: Vec<hotkeys::Combo>,
+    clear: Vec<hotkeys::Combo>,
+) -> Result<Vec<String>, String> {
+    blocking(home, move |home| {
+        api::hotkeys_assign(home, &id, &key, &combos, &clear)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn get_prefs(home: State<'_, Home>) -> Result<prefs::Prefs, String> {
     blocking(home, api::get_prefs).await
 }
@@ -695,6 +728,9 @@ fn main() {
             set_toggle,
             takeover,
             run_action,
+            hotkeys_overview,
+            hotkeys_check,
+            hotkeys_assign,
             get_prefs,
             set_prefs,
             set_theme,
