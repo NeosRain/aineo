@@ -382,8 +382,79 @@ mod tests {
     use super::*;
     use crate::{
         fixtures::*,
-        toggle::tests::{Fake, candidate, interpreter},
+        toggle::tests::{Fake, bundled_program, candidate, interpreter},
     };
+
+    #[test]
+    fn 自带解释器不认别的脚本和模块() {
+        // 场景：自带解释器只跑别的脚本、别的模块、无参数或命令行不可读，查询和停止都判未运行（issue #016）
+        let (_tmp, h, cwd, host) =
+            bundled_program(".venv/Scripts/python.exe", &["-m", "tools.a"], "");
+        fs::write(cwd.join("other.py"), []).unwrap();
+        let mut unknown = candidate(4, &cwd, &[]);
+        unknown.args = None;
+        host.candidates.replace(vec![
+            candidate(1, &cwd, &["other.py"]),
+            candidate(2, &cwd, &["-m", "tools.ab"]),
+            candidate(3, &cwd, &[]),
+            unknown,
+        ]);
+        let state = try_status_with_host(&h, &host, "demo").unwrap();
+        let result = stop_with_host(&h, &host, "demo");
+        assert_eq!(host.pids(), [1, 2, 3, 4]);
+        assert_eq!(state, RunState::Stopped);
+        assert!(result.unwrap_err().to_string().contains("没有在运行"));
+    }
+
+    #[test]
+    fn 自带解释器认得自己的模块() {
+        // 场景：其他模块更早启动，自己的模块可带额外参数，查询和停止都只认自己的模块（issue #016）
+        for args in [&["-m", "tools.a"][..], &["-m", "tools.a", "--quiet"]] {
+            let (_tmp, h, cwd, host) =
+                bundled_program(".venv/Scripts/python.exe", &["-m", "tools.a"], "");
+            host.candidates.replace(vec![
+                candidate(1, &cwd, &["-m", "tools.b"]),
+                candidate(2, &cwd, args),
+            ]);
+            assert_eq!(
+                try_status_with_host(&h, &host, "demo").unwrap(),
+                RunState::Running {
+                    pid: 2,
+                    started_at: 2,
+                    external: true
+                }
+            );
+            stop_with_host(&h, &host, "demo").unwrap();
+            assert_eq!(host.pids(), [1]);
+        }
+    }
+
+    #[test]
+    fn 清单只写选项的自带程序照旧只看程序() {
+        // 场景：自带程序只写选项，带其他选项自启、双击文件或读不到命令行都算运行中（issue #016）
+        for option in [
+            "--minimized",
+            #[cfg(windows)]
+            "/minimized",
+        ] {
+            let (_tmp, h, cwd, host) = bundled_program("demo.exe", &[option], "");
+            fs::write(cwd.join("note.txt"), []).unwrap();
+            let mut unknown = candidate(3, &cwd, &[]);
+            unknown.args = None;
+            for process in [
+                candidate(1, &cwd, &["--autostart"]),
+                candidate(2, &cwd, &["note.txt"]),
+                unknown,
+            ] {
+                host.candidates.replace(vec![process]);
+                assert!(
+                    try_status_with_host(&h, &host, "demo")
+                        .unwrap()
+                        .is_external()
+                );
+            }
+        }
+    }
 
     #[test]
     fn 同一解释器跑别的脚本不算运行中() {

@@ -316,6 +316,47 @@ pub(crate) mod tests {
         }
     }
 
+    pub fn bundled_program(
+        program: &str,
+        args: &[&str],
+        extra: &str,
+    ) -> (tempfile::TempDir, Home, PathBuf, Fake) {
+        let (tmp, home, dir) = app("");
+        let cwd = dir.join("app");
+        let exe = cwd.join(program);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, []).unwrap();
+        let manifest = BASE.replace("\"demo.exe\"", &format!("'{program}'\nargs={args:?}"));
+        fs::write(dir.join("aineo.toml"), format!("{manifest}{extra}")).unwrap();
+        let host = Fake::running_at(registry::canonicalize(exe).unwrap());
+        (tmp, home, cwd, host)
+    }
+
+    #[test]
+    fn 开关按模块识别自带解释器() {
+        // 场景：自带解释器先运行其他模块，后台模块启动后开关才显示开，关闭只停后台模块（issue #016）
+        let (_tmp, h, cwd, host) = bundled_program(
+            "python.exe",
+            &["-m", "tools.a"],
+            &format!("{PROCESS}process='python.exe'\nprocess_args=['-m','tools.worker']"),
+        );
+        let state = || {
+            settings::describe_with_host(&h, &host, "demo")
+                .unwrap()
+                .toggles[0]
+                .state
+        };
+        host.candidates
+            .replace(vec![candidate(1, &cwd, &["-m", "tools.a"])]);
+        assert_eq!(state(), "off");
+        host.candidates
+            .borrow_mut()
+            .push(candidate(2, &cwd, &["-m", "tools.worker"]));
+        assert_eq!(state(), "on");
+        assert_eq!(set(&h, &host, "demo", "power", false).unwrap().state, "off");
+        assert_eq!(host.pids(), [1]);
+    }
+
     #[test]
     fn 进程开关只认自己的脚本() {
         // 场景：共用解释器有其他脚本运行，默认和显式指定入口的开关只识别、停止本软件（issue #014）

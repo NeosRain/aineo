@@ -10,7 +10,7 @@ use crate::{
     toggle::{self, Host, SystemHost},
 };
 use serde::Serialize;
-use std::path::Path;
+use std::{ffi::OsStr, io::ErrorKind, path::Path};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -121,6 +121,47 @@ impl Report {
     }
 }
 
+fn is_interpreter(exe: &Path) -> bool {
+    let name = exe
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    name.starts_with("python")
+        || name.starts_with("autohotkey")
+        || matches!(
+            name.as_str(),
+            "py" | "pyw"
+                | "node"
+                | "deno"
+                | "bun"
+                | "java"
+                | "javaw"
+                | "ruby"
+                | "perl"
+                | "php"
+                | "powershell"
+                | "pwsh"
+                | "cmd"
+                | "wscript"
+                | "cscript"
+                | "mshta"
+                | "bash"
+                | "dotnet"
+        )
+}
+
+fn has_script_extension(arg: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        "py", "pyw", "pyz", "js", "mjs", "cjs", "ts", "jar", "dll", "rb", "pl", "php", "ps1",
+        "bat", "cmd", "vbs", "wsf", "hta", "sh", "ahk",
+    ];
+    Path::new(arg)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| EXTENSIONS.iter().any(|s| ext.eq_ignore_ascii_case(s)))
+}
+
 fn inspect(app: &App, host: &dyn Host) -> Report {
     let mut report = Report::new(&app.manifest.id);
     report.programs(app, host);
@@ -212,24 +253,39 @@ impl Report {
         }
     }
 
-    fn script(&mut self, app: &App, at: &str, exe: &Path, args: &[String]) {
+    fn script(&mut self, at: &str, cwd: &Path, exe: &Path, args: &[String]) {
+        if !is_interpreter(exe) {
+            return;
+        }
         let field = if at == "run.args" {
             "args"
         } else {
             "process_args"
         };
-        let fix = format!("在 {field} 中单独写出实际存在的脚本路径，相对路径从 cwd 起算");
-        match launch::matching::ambiguous_interpreter(app, exe, args) {
-            Ok(true) => self.must(
+        let mut values = args
+            .iter()
+            .filter(|arg| !launch::matching::is_option(arg))
+            .peekable();
+        if values.peek().is_none() {
+            self.must(
                 at,
                 format!(
                     "共用程序「{}」没有明确的脚本，停止时可能误停其他软件",
                     exe.display()
                 ),
-                fix,
-            ),
-            Ok(false) => {}
-            Err(e) => self.must(at, format!("无法核对脚本文件：{e}"), fix),
+                format!("在 {field} 中单独写出脚本路径，或 -m 加模块名"),
+            );
+        } else if let Some(script) = values.find(|arg| has_script_extension(arg)) {
+            // 参数可能含凭据，只报告清单位置和原因。
+            let fix = format!("核对 {field} 中的脚本路径，相对路径从 cwd 起算");
+            match cwd.join(script).metadata() {
+                Ok(meta) if meta.is_file() => {}
+                Ok(_) => self.must(at, "参数里的脚本路径不是普通文件", fix),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    self.must(at, "参数里的脚本文件不存在", fix);
+                }
+                Err(e) => self.must(at, format!("无法核对参数里的脚本文件：{e}"), fix),
+            }
         }
     }
 
@@ -264,7 +320,7 @@ impl Report {
         match launch::find_program(&self.id, &cwd, run) {
             Ok(Some(path)) if path.is_file() => match registry::canonicalize(&path) {
                 Ok(exe) => {
-                    self.script(app, "run.args", &exe, &run.args);
+                    self.script("run.args", &cwd, &exe, &run.args);
                     entry = Some(exe);
                 }
                 Err(e) => self.must(
@@ -311,7 +367,7 @@ impl Report {
                             .is_some_and(|exe| launch::matching::same_path(exe, &path))
                             && args == run.args;
                         if !same {
-                            self.script(app, &at, &path, &args);
+                            self.script(&at, &cwd, &path, &args);
                         }
                     }
                     Ok(_) => self.must(
