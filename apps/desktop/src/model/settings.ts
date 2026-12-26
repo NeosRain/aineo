@@ -107,17 +107,6 @@ export function shouldRestart(result: SetOutcome) {
   return result.needs_restart;
 }
 
-export function sections(view: {
-  configs: { settings: unknown[] }[]; toggles: unknown[]; actions: unknown[];
-}) {
-  const shown = [];
-  if (view.toggles.length) shown.push("toggles");
-  if (view.configs.some(config => config.settings.length)) shown.push("settings");
-  if (view.configs.length) shown.push("configs");
-  if (view.actions.length) shown.push("actions");
-  return shown;
-}
-
 export function validBackupKeep(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= 100;
 }

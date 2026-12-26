@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   groupSettings, groupSummary, isExpanded, type Setting, type Toggle,
-  takeoverMessage, displayValue, parseValue, sections, shouldRestart, toggleState, validBackupKeep,
+  takeoverMessage, displayValue, parseValue, shouldRestart, toggleState, validBackupKeep,
 } from "./settings";
 
 it("开关状态映射", () => {
@@ -47,14 +47,6 @@ it("是否询问重启", () => {
   // 场景：写入完成后只在核心库指明需要重启时询问
   expect(shouldRestart({ needs_restart: true })).toBe(true);
   expect(shouldRestart({ needs_restart: false })).toBe(false);
-});
-
-it("无适配时不显示设置区", () => {
-  // 场景：无适配时全部隐藏，仅声明原文文件时只显示配置文件
-  expect(sections({ configs: [], toggles: [], actions: [] })).toEqual([]);
-  expect(sections({ configs: [{ settings: [] }], toggles: [], actions: [] })).toEqual(["configs"]);
-  expect(sections({ configs: [{ settings: [{}] }], toggles: [{}], actions: [{}] }))
-    .toEqual(["toggles", "settings", "configs", "actions"]);
 });
 
 it("备份份数校验", () => {
