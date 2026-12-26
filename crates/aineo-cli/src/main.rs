@@ -6,6 +6,7 @@ use aineo_core::{
     activity::{self, Source},
     backup, catalog, check, guide,
     home::{Home, resolve_home},
+    hotkeys,
     install::{self, InstallOptions, UpdateOutcome},
     launch::{self, Launched, Mode, RunState},
     manifest::Kind,
@@ -165,6 +166,11 @@ enum Command {
     /// 查看配置文件、设置项、开关和操作
     Settings {
         id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出全局快捷键，冲突项在前
+    Hotkeys {
         #[arg(long)]
         json: bool,
     },
@@ -658,6 +664,44 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Command::Hotkeys { json } => {
+            let view = hotkeys::overview(&home, &toggle::SystemHost);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&view)?);
+            } else {
+                for error in &view.errors {
+                    eprintln!("! {}：{}", error.folder, error.reason);
+                }
+                for row in &view.rows {
+                    let combo = row
+                        .combo
+                        .map(|combo| combo.to_string())
+                        .unwrap_or_else(|| "未设置".into());
+                    let source = match row.source {
+                        hotkeys::Source::Managed => "设置项",
+                        hotkeys::Source::Fixed => "固定",
+                        hotkeys::Source::External => "外部",
+                        hotkeys::Source::System => "系统",
+                    };
+                    let editable = if row.editable { "可改" } else { "不可改" };
+                    let enabled = if row.enabled { "" } else { "  未启用" };
+                    let conflict = if row.conflict {
+                        format!("  冲突（{}）", row.owners.join("、"))
+                    } else {
+                        String::new()
+                    };
+                    let error = row
+                        .error
+                        .as_deref()
+                        .map(|error| format!("  {error}"))
+                        .unwrap_or_default();
+                    println!(
+                        "{}  {}  {}  {}  {source}  {editable}{enabled}{conflict}{error}",
+                        row.app_name, row.label, combo, row.id
+                    );
+                }
+            }
+        }
         Command::Set { id, setting, value } => {
             let app = registry::info(&home, &id)?;
             let s = app
@@ -668,6 +712,10 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or_else(|| format!("软件「{id}」没有设置项「{setting}」"))?;
             let raw = json!(value);
             let value = match s.kind {
+                Kind::Hotkey => json!(
+                    parse_hotkey_arg(&value)
+                        .map_err(|e| format!("软件「{id}」设置项「{setting}」：{e}"))?
+                ),
                 Kind::Text => raw,
                 Kind::Select if s.options.iter().any(|o| o.value == raw) => raw,
                 _ => serde_json::from_str(&value).unwrap_or(raw),
@@ -969,6 +1017,29 @@ fn open_url(url: &str) -> Result<(), String> {
         return Err(format!("调用系统浏览器失败：{status}"));
     }
     Ok(())
+}
+
+fn parse_hotkey_arg(value: &str) -> Result<Vec<String>, String> {
+    let text = value.trim();
+    if text.is_empty() {
+        return Ok(vec![]);
+    }
+    if let Ok(combo) = hotkeys::Combo::parse(text) {
+        return Ok(vec![combo.to_string()]);
+    }
+    let mut combos = Vec::new();
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let combo = hotkeys::Combo::parse(part).map_err(|e| format!("按键写法无效：{e}"))?;
+        combos.push(combo.to_string());
+    }
+    if combos.is_empty() {
+        return Err("按键写法无效".into());
+    }
+    Ok(combos)
 }
 
 fn show_check(apps: &[check::Report], summary: bool) {

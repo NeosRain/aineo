@@ -98,7 +98,10 @@ function SettingRow({ setting, disabled, save, terms }: {
   function commit(input: string | boolean) {
     const next = parseValue(kind, input, options, setting);
     setInvalid(next === undefined);
-    if (next !== undefined && next !== value) save(next);
+    const same = Array.isArray(next) && Array.isArray(value)
+      ? next.length === value.length && next.every((item, i) => item === value[i])
+      : next === value;
+    if (next !== undefined && !same) save(next);
   }
 
   function control() {
@@ -120,6 +123,7 @@ function SettingRow({ setting, disabled, save, terms }: {
         </Dropdown>;
       }
       case "text":
+      case "hotkey":
         return <Input {...props} className="setting-input" key={String(display)}
           defaultValue={String(display)} onBlur={e => {
             if (e.target.value !== display) commit(e.target.value);

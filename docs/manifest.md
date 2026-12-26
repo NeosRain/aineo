@@ -2,7 +2,7 @@
 
 软件文件夹是根目录下的 `apps/<id>/`。放入合法的 `aineo.toml` 即完成登记。根目录由 `AINEO_HOME` 指定，未设置时使用 aineo 可执行文件所在的文件夹。
 
-可选的 `[[config]]`、`[[setting]]`、`[[toggle]]` 和 `[[action]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。写好清单后运行 `aineo check <id>`，按[体检](integration.md#体检)提示核对和修改。
+可选的 `[[config]]`、`[[setting]]`、`[[toggle]]`、`[[action]]` 和 `[[hotkey]]` 见[接入规范](integration.md)。旧清单无需增加这些段。用 `aineo new <名字>` 生成带注释的模板和 AINEO.md，用 `aineo guide` 查看规范。写好清单后运行 `aineo check <id>`，按[体检](integration.md#体检)提示核对和修改。
 
 可选顶层字段 `tray` 默认为 `false`。支持[托盘托管](integration.md#托盘托管)的软件可声明 `tray = true`，由软件自行响应 `AINEO_TRAY=1`。
 
@@ -234,6 +234,42 @@ label = "显示第一项"
 ```
 
 YAML 仅支持单文档。点分路径中的数字从 0 开始索引序列。设置项只能修改已有标量，保留文件中的其他字节，不新增键、不改集合，也不改别名或锚点关联的值。用 `aineo config` 写入整份原文时会先校验语法。
+
+## 全局快捷键
+
+全局快捷键是在任何窗口按都生效的按键组合。设置项声明 `type = "hotkey"` 后，aineo 的设置接口统一用标准文本数组表示它的值，例如 `["F9"]`，空数组是没设。按键组合由 Ctrl、Alt、Shift、Win 加一个键组成，标准写法为 `Ctrl+Alt+Shift+Win+键`；大小写、修饰键顺序和 `Control`、`Super`、`Esc`/`Escape`、`PrtSc`/`PrintScreen` 等常见别名视为相同。
+
+`hotkey_format` 指定软件配置文件里的实际写法，默认 `text`：
+
+| 值 | 适用配置 | 文件里的写法 |
+|---|---|---|
+| `text` | 全部 | 一个文本，如 `"Ctrl+Alt+K"`，空字符串是没设 |
+| `portable-list` | 仅 JSON | `[{"portable":"F3"}]`，一个功能可有多组，空数组是没设；改写时保留列表项里不认识的字段 |
+| `hotkeyf` | 全部 | Win32 `HOTKEYF` 数字，低字节是虚拟键码，高字节是修饰键（Shift 1、Ctrl 2、Alt 4），`0` 是没设；不支持 Win 键 |
+
+`text` 和 `hotkeyf` 最多一组。读不懂的原值会显示为「读不出」，不会当成没设，也不会自动改写。`enabled_by = "<布尔设置项 id>"` 指向同一软件里控制快捷键总开关的布尔设置项，总开关关闭时该快捷键不生效，也不参与冲突判断。
+
+写死在本程序里、aineo 改不了的全局快捷键用 `[[hotkey]]` 声明，可写 `id`、`label`、`keys`、可选的 `group`、`help` 和 `enabled_by`。固定快捷键在总表中不可修改，仍参与冲突判断。例如：
+
+```toml
+[[setting]]
+id = "capture"
+label = "截图"
+config = "data"
+key = "hotkeys.capture"
+type = "hotkey"
+hotkey_format = "portable-list"
+enabled_by = "hotkeys-enabled"
+group = "快捷键"
+
+[[hotkey]]
+id = "pin"
+label = "窗口置顶"
+keys = "Ctrl+Shift+T"
+group = "快捷键"
+```
+
+`hotkey_format` 只能写在 `type = "hotkey"` 的设置项上，`enabled_by` 还可以写在 `[[hotkey]]` 上；`portable-list` 只能用于 JSON 配置；按键写法无效、`enabled_by` 引用不存在或非布尔设置项都会报出具体项 ID。用 `aineo hotkeys [--json]` 汇总所有软件的快捷键，冲突项排在前面。用 `aineo set <软件> <设置项> "Ctrl+Alt+K"` 修改，多组用逗号分隔，空字符串清空。
 
 ## 管理主分类和标签
 

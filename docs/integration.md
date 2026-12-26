@@ -10,7 +10,8 @@
 | 顶层可选字段 | `category` 填一个主分类，`tags` 填字符串数组，`homepage` 只填 HTTP 或 HTTPS 网址。用 `aineo categories` 查看名单，用户修改后保留用户选择。 |
 | `[run]`、`[source]` | `program` 相对 `cwd` 或由 PATH 查找，`args` 逐项传参。自带本体用 `kind="copy"` 和 `cwd="app"`，原地登记用 `local` 和绝对路径。 |
 | `[[config]]` | `path` 相对软件文件夹或为绝对路径。可用 `{dir}`、`{app}`、`%APPDATA%`、`%LOCALAPPDATA%`、`%USERPROFILE%`、`%PROGRAMDATA%`。按扩展名推断 `format`（json、toml、ini、yaml），`.yaml` 和 `.yml` 均推断为 `yaml`。`apply` 默认 restart，支持 hot。只写这一段即可编辑原文。 |
-| `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML/YAML 用点分路径，如 `items.0.name`。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。仅在核实软件缺省行为后填写 `default`，不确定就省略。缺少文件、缺键或值为 `null` 时，aineo 显示该默认值，查看时不会写入文件。YAML 只能改单文档中已有的键，值须为标量，避开锚点和别名；缺键时能显示默认值，但改不了。 |
+| `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML/YAML 用点分路径，如 `items.0.name`。支持 bool、text、number、select、hotkey。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。快捷键设置用 `hotkey_format` 指定文件写法（默认 `text`，可写 `portable-list` 仅限 JSON，或 `hotkeyf`），用 `enabled_by` 指向控制总开关的布尔设置项。可单项覆盖 `apply`。仅在核实软件缺省行为后填写 `default`，不确定就省略。缺少文件、缺键或值为 `null` 时，aineo 显示该默认值，查看时不会写入文件。YAML 只能改单文档中已有的键，值须为标量，避开锚点和别名；缺键时能显示默认值，但改不了。 |
+| `[[hotkey]]` | 写死在软件里、aineo 改不了或不在配置文件里的全局快捷键。必填 `id`、`label`、`keys`，可选 `group`、`help`。`keys` 用标准按键组合写法，如 `"Ctrl+Shift+T"`。固定快捷键在总表中不可修改，仍参与冲突判断。 |
 | `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项。process 默认查找入口，用 `run.args` 识别。可用 `process` 指定程序，用字符串数组 `process_args` 指定识别参数，写了就按它核对，两者均支持路径变量。**共用解释器必须在对应的参数数组中写明脚本路径，或用 `-m` 加模块名**，以免误停其他软件。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
@@ -69,6 +70,54 @@ group = "采集来源"
 ```
 
 用 `aineo info collector --json` 核对 `ui`，用 `aineo settings collector --json` 核对各项的 `group`（未填写时为 `null`）。确认允许启动软件后，用 `aineo open collector` 验证界面地址。
+
+## 全局快捷键
+
+只声明在软件窗口之外也生效的全局快捷键。设置项用 `type = "hotkey"` 声明，接口中的值统一为标准文本数组，如 `["Ctrl+Alt+K", "F9"]`，空数组是没设。
+
+- `hotkey_format = "text"`（默认）：配置文件里是一个文本，如 `"Ctrl+Alt+K"`，空字符串是没设。
+- `hotkey_format = "portable-list"`：仅 JSON 配置可用，文件里是 `[{"portable":"F3"}]`，可有多组，空列表是没设；改写时保留列表项中不认识的字段。
+- `hotkey_format = "hotkeyf"`：文件里是 Win32 `HOTKEYF` 数字，低字节为虚拟键码，高字节为修饰键（Shift 1、Ctrl 2、Alt 4）；不支持 Win 键，`0` 是没设。
+
+`text` 和 `hotkeyf` 最多一组。读不懂的原值会报告「读不出」，不会当成没设，也不会被自动改写。软件另有总开关时，用 `enabled_by = "<布尔设置项 id>"` 指定；总开关关闭时快捷键标为未启用，不算冲突。写死在软件里、aineo 改不了的快捷键用 `[[hotkey]]` 声明，含 `id`、`label`、`keys` 和可选 `group`、`help`、`enabled_by`。
+
+```toml
+id = "snapper"
+name = "截图工具"
+[run]
+program = "snapper.exe"
+cwd = "app"
+[source]
+kind = "copy"
+
+[[config]]
+id = "prefs"
+path = "%APPDATA%/Snapper/config.json"
+
+[[setting]]
+id = "hotkeys-enabled"
+label = "启用快捷键"
+config = "prefs"
+key = "hotkeys.enabled"
+type = "bool"
+
+[[setting]]
+id = "capture"
+label = "截图"
+help = "任何窗口按都生效"
+config = "prefs"
+key = "hotkeys.capture"
+type = "hotkey"
+hotkey_format = "text"
+enabled_by = "hotkeys-enabled"
+
+[[hotkey]]
+id = "pin"
+label = "窗口置顶"
+keys = "Ctrl+Shift+T"
+```
+
+用 `aineo hotkeys [--json]` 查看全部快捷键和冲突，冲突项排在前面。用 `aineo set <id> <设置项> "Ctrl+Alt+K"` 修改，多组用逗号分隔，空字符串清空。组合本身含逗号键时写 `Comma`。软件内部才有效的快捷键不会冲突，无需声明。
 
 ## 配置方案
 
@@ -216,6 +265,6 @@ autostart = { schtask = "AutoHideTaskbarToggle" }
 写好或修改清单后，运行 `aineo check <id>`。省略 ID 会检查全部软件，并按软件汇总。加 `--json` 可让 AI 按 `at` 定位声明，读 `problem` 和 `fix` 了解原因和改法。体检只读，不会启动软件、查询进程、联网探测界面或自动改文件。
 
 - **必须改**（`must`）表示可能出错或误停其他软件。先按行号修正清单，再核对工作目录、程序路径和计划任务名。共用解释器时，在 `run.args` 或开关的 `process_args` 中单独写出脚本路径，或用 `-m` 加模块名，例如 `["-m", "tools.a"]`。提示脚本文件不存在时，从 `run.cwd` 核对相对路径。配置文件读不出时检查路径、编码和格式，设置值不符时核对类型、范围和选项。
-- **建议改**（`should`）表示需要核实或可以改进。配置文件或键可能要等软件首次保存才生成。确认路径后再查，避免为了消除提示写入猜测的值。补齐简介、主分类和界面地址，给较多的设置项分组。若文本设置确实存放凭据，移除对应的设置项声明。
+- **建议改**（`should`）表示需要核实或可以改进。配置文件或键可能要等软件首次保存才生成。确认路径后再查，避免为了消除提示写入猜测的值。补齐简介、主分类和界面地址，给较多的设置项分组。若文本设置确实存放凭据，移除对应的设置项声明。名字像快捷键且值是按键组合的文本设置项，会建议改为 `type = "hotkey"`。
 
 有「必须改」时退出码为 1。只有建议或没有发现问题时退出码为 0。修改后再运行一次体检，确认没有「必须改」。

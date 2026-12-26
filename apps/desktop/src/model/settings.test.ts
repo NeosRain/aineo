@@ -134,3 +134,10 @@ it("默认展开与记住展开状态", () => {
   expect(isExpanded("group:甲", keys, { "group:甲": true })).toBe(true);
   expect(isExpanded("settings", keys, { settings: false }, true)).toBe(true);
 });
+
+it("快捷键按逗号显示和提交", () => {
+  // 场景：多组按键组合用逗号分隔，空输入清空。
+  expect(displayValue("hotkey", ["F3", "Alt+K"])).toBe("F3, Alt+K");
+  expect(parseValue("hotkey", " F3, Alt+K ")).toEqual(["F3", "Alt+K"]);
+  expect(parseValue("hotkey", " ")).toEqual([]);
+});

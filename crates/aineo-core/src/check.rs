@@ -4,7 +4,7 @@ mod suggestions;
 use crate::{
     home::Home,
     launch,
-    manifest::{Autostart, Control, Kind, Run},
+    manifest::{Autostart, Control, Kind, Run, Setting},
     registry::{self, App, Result},
     settings,
     toggle::{self, Host, SystemHost},
@@ -212,6 +212,7 @@ impl Report {
             };
             let mut missing = Vec::new();
             for s in app.manifest.setting.iter().filter(|s| s.config == c.id) {
+                let mut suggest_hotkey = false;
                 let reason = match doc.lookup(s) {
                     None if s.default.is_some() => continue,
                     None => {
@@ -219,7 +220,14 @@ impl Report {
                         continue;
                     }
                     Some(Ok(value)) if value.is_null() => continue,
-                    Some(Ok(value)) => settings::problem(s, &value),
+                    Some(Ok(value)) => {
+                        suggest_hotkey = s.kind == Kind::Text
+                            && setting_name_looks_hotkey(s)
+                            && value
+                                .as_str()
+                                .is_some_and(|text| crate::hotkeys::Combo::parse(text).is_ok());
+                        settings::problem(s, &value)
+                    }
                     Some(Err(reason)) => Some(reason),
                 };
                 if let Some(reason) = reason {
@@ -234,7 +242,20 @@ impl Report {
                             Kind::Number => "核对 key、数字类型和 min、max 的取值范围",
                             Kind::Select => "核对 key，在 options 中声明软件支持的选项及其值类型",
                             Kind::Text => "核对 key，确保它指向一个文本值",
+                            Kind::Hotkey => {
+                                "核对 key 和 hotkey_format，确保配置值符合声明的快捷键写法"
+                            }
                         },
+                    );
+                }
+                if suggest_hotkey {
+                    self.should(
+                        format!("setting.{}", s.id),
+                        format!("文本设置项「{}」的值像按键组合", s.label),
+                        format!(
+                            "如果「{}」是全局快捷键，把 type = \"text\" 改为 type = \"hotkey\"，必要时填写 hotkey_format 或 enabled_by",
+                            s.id
+                        ),
                     );
                 }
             }
@@ -398,6 +419,15 @@ impl Report {
             }
         }
     }
+}
+
+fn setting_name_looks_hotkey(s: &Setting) -> bool {
+    [&s.id, &s.key, &s.label].iter().any(|name| {
+        let normalized = name.to_ascii_lowercase();
+        ["hotkey", "快捷键", "热键", "shortcut"]
+            .iter()
+            .any(|word| normalized.contains(word))
+    })
 }
 
 #[cfg(test)]

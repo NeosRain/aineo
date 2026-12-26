@@ -8,7 +8,7 @@ pub use transaction::{Applied, apply, last, undo};
 
 use crate::{
     home::Home,
-    manifest::{Control, Setting},
+    manifest::{Control, Kind, Setting},
     registry::{self, App, Result, invalid},
     settings,
 };
@@ -99,7 +99,12 @@ fn values(app: &App, items: &BTreeMap<&str, (&Setting, &str)>) -> Result<BTreeMa
         for (s, _) in fields {
             let v = doc
                 .get(s)
-                .filter(|v| v.is_string() || v.is_boolean() || v.is_number())
+                .filter(|v| {
+                    v.is_string()
+                        || v.is_boolean()
+                        || v.is_number()
+                        || (s.kind == Kind::Hotkey && v.is_array())
+                })
                 .unwrap_or_default();
             values.insert(s.id.clone(), v);
         }

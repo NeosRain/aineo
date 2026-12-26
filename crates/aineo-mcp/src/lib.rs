@@ -489,7 +489,7 @@ impl Server {
         .await
     }
     #[tool(
-        description = "按 get_settings 的类型和选项传入 JSON 值，自动备份。needs_restart 为真时提示用户重启"
+        description = "按 get_settings 的类型和选项传入 JSON 值，快捷键项传标准文本数组且空数组为清空，自动备份。needs_restart 为真时提示用户重启"
     )]
     async fn set_setting(
         &self,

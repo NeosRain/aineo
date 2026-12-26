@@ -241,6 +241,7 @@ pub(crate) fn install_with_manifest(
             setting: vec![],
             toggle: vec![],
             action: vec![],
+            hotkey: vec![],
             id: id.clone(),
             name: entry.name.unwrap_or_else(|| name.to_owned()),
             version,
@@ -258,6 +259,7 @@ pub(crate) fn install_with_manifest(
             manifest.setting = m.setting;
             manifest.toggle = m.toggle;
             manifest.action = m.action;
+            manifest.hotkey = m.hotkey;
             manifest.api = m.api;
             manifest.ui = m.ui;
             manifest.tray = m.tray;

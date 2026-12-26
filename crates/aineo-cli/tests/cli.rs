@@ -1082,3 +1082,62 @@ fn 命令行套用与撤回方案() {
     run(&["profile", "export", "sample", "-o", f, "--name", "示例"]);
     assert!(fs::read_to_string(file).unwrap().contains("示例"));
 }
+
+#[test]
+fn 列出并修改快捷键() {
+    // 场景：命令行设置一组、多组和清空，列表优先列出冲突，空组合显示为 null。
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id="demo"
+name="样例"
+[run]
+program="demo.exe"
+cwd="app"
+[source]
+kind="copy"
+[[config]]
+id="data"
+path="data.json"
+apply="hot"
+[[setting]]
+id="show"
+label="显示"
+type="hotkey"
+hotkey_format="portable-list"
+config="data"
+key="show"
+[[hotkey]]
+id="hide"
+label="隐藏"
+keys="F3"
+"#,
+    )
+    .unwrap();
+    let list = || json_output(root, &["hotkeys", "--json"]);
+    assert_eq!(list()["rows"][0]["combo"], Value::Null);
+    json_output(root, &["set", "demo", "show", "alt+control+k"]);
+    assert_eq!(list()["rows"][0]["combo"], "Ctrl+Alt+K");
+    json_output(root, &["set", "demo", "show", "F1, f3"]);
+    let view = list();
+    assert_eq!(view["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(view["rows"][0]["combo"], "F3");
+    assert_eq!(view["rows"][1]["conflict"], true);
+    let out = aineo(root, &["hotkeys"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.status.success()
+            && text.contains("冲突")
+            && text.contains("显示")
+            && text.contains("F3")
+    );
+    json_output(root, &["set", "demo", "show", ""]);
+    assert_eq!(list()["rows"][0]["combo"], Value::Null);
+    assert_eq!(
+        serde_json::from_str::<Value>(&fs::read_to_string(dir.join("data.json")).unwrap()).unwrap(),
+        json!({"show":[]})
+    );
+}
