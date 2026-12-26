@@ -161,6 +161,8 @@ impl Document {
                     Some(Toml::String(v)) => Ok(v.value().clone().into()),
                     Some(Toml::Boolean(v)) => Ok((*v.value()).into()),
                     Some(Toml::Integer(v)) => Ok((*v.value()).into()),
+                    // 非有限数字转成 JSON 会变成 null，不能误判为没设置。
+                    Some(Toml::Float(v)) if !v.value().is_finite() => Err("数值越界"),
                     Some(Toml::Float(v)) => Ok((*v.value()).into()),
                     _ => Err("不是可读取的 TOML 标量"),
                 })

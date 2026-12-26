@@ -629,10 +629,11 @@ fn run(command: Option<Command>) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     for s in c.settings {
                         println!(
-                            "  {}  {} = {}  {}  {}",
+                            "  {}  {} = {}{}  {}  {}",
                             s.id,
                             s.label,
                             s.value,
+                            if s.is_default { "（默认）" } else { "" },
                             json!(s.kind),
                             json!(s.apply)
                         );

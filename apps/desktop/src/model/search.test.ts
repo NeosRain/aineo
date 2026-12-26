@@ -15,7 +15,7 @@ const key = { ...snow, id: "key", name: "热键助手", description: "截图" };
 const apps = [note, snow, key];
 const delay: Setting = {
   id: "delay", label: "热键延时", group: "快捷方式", help: "Wait", order: 2, kind: "number",
-  options: [], value: 10, min: 0, max: 100,
+  options: [], value: 10, is_default: false, min: 0, max: 100,
 };
 function settings(...items: Setting[]): AppSettings {
   return { configs: [{ id: "cfg", path: "a.json", exists: true, error: null, settings: items }],

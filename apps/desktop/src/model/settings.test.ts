@@ -65,7 +65,7 @@ const item = (id: string, group: string | null = null) => ({ id, group, label: i
 const toggle = (state: Toggle["state"], group: string | null = null): Toggle =>
   ({ ...item("power", group), state, parts: [] });
 const setting = (kind: Setting["kind"], value: Setting["value"], group: string | null = null): Setting =>
-  ({ ...item(kind, group), kind, value, order: 0, min: null, max: null, options: [] });
+  ({ ...item(kind, group), kind, value, is_default: false, order: 0, min: null, max: null, options: [] });
 
 it("按首次出现的顺序分组", () => {
   // 场景：先看开关、设置再看操作，同组汇合，未分组操作单独置顶，配置错误归属使用它的卡片。
@@ -108,6 +108,18 @@ it("收起时显示摘要", () => {
   expect(groupSummary({ ...empty, toggles: [toggle("on"), toggle("mixed")],
     settings: [setting("bool", true), setting("text", ""), setting("number", 4)],
     actions: [item("run")] })).toBe("2/3 开着 · 2 项设置 · 1 个操作");
+});
+
+it("未设置的布尔项不算关着", () => {
+  // 场景：空布尔项单列，默认值参与开关合计，其他设置和操作仍在后面（issue #017）
+  const card = { group: null, toggles: [], actions: [], errors: [] };
+  const unset = setting("bool", null);
+  const on = { ...setting("bool", true), is_default: true };
+  expect(groupSummary({ ...card, settings: [unset] })).toBe("1 项未设置");
+  expect(groupSummary({ ...card, settings: [setting("bool", false), unset, unset, unset, unset, unset] }))
+    .toBe("已关闭 · 5 项未设置");
+  expect(groupSummary({ ...card, toggles: [toggle("off")], settings: [on, unset, setting("text", null)],
+    actions: [item("run")] })).toBe("1/2 开着 · 1 项未设置 · 1 项设置 · 1 个操作");
 });
 
 it("默认展开与记住展开状态", () => {

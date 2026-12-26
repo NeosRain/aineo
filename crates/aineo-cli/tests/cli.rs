@@ -1,4 +1,48 @@
 #[test]
+fn 设置列表标出默认值() {
+    // 场景：命令行文本和 JSON 标明默认值，文件写有相同值时不标默认（issue #017）
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("apps/demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("aineo.toml"),
+        r#"id="demo"
+name="样例"
+[run]
+program="demo.exe"
+cwd="app"
+[source]
+kind="copy"
+[[config]]
+id="data"
+path="data.json"
+[[setting]]
+id="fps"
+config="data"
+label="帧率"
+type="number"
+key="fps"
+default=60
+"#,
+    )
+    .unwrap();
+    for default in [true, false] {
+        if !default {
+            fs::write(dir.join("data.json"), r#"{"fps":60}"#).unwrap();
+        }
+        let out = aineo(tmp.path(), &["settings", "demo"]);
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("帧率 = 60"));
+        assert_eq!(text.contains("60（默认）"), default);
+        let view = json_output(tmp.path(), &["settings", "demo", "--json"]);
+        let fps = &view["configs"][0]["settings"][0];
+        assert_eq!(fps["value"], 60);
+        assert_eq!(fps["is_default"], default);
+    }
+}
+
+#[test]
 fn 命令行查看和打开界面() {
     // 场景：未声明界面时打开命令给出原因，声明后详情的文本和 JSON 都给出地址。
     let tmp = tempfile::tempdir().unwrap();

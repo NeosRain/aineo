@@ -213,12 +213,11 @@ impl Report {
             let mut missing = Vec::new();
             for s in app.manifest.setting.iter().filter(|s| s.config == c.id) {
                 let reason = match doc.lookup(s) {
+                    None if s.default.is_some() => continue,
                     None => {
                         missing.push(s.label.as_str());
                         continue;
                     }
-                    // TOML 没有 null，非有限浮点数转换为 JSON 时才会得到 null。
-                    Some(Ok(value)) if value.is_null() && c.format == "toml" => Some("数值越界"),
                     Some(Ok(value)) if value.is_null() => continue,
                     Some(Ok(value)) => settings::problem(s, &value),
                     Some(Err(reason)) => Some(reason),

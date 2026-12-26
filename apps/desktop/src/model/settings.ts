@@ -14,7 +14,9 @@ type Kind = "bool" | "number" | "select" | "text";
 export type Value = boolean | number | string;
 type Choice = { value: Value; label: string };
 type Bounds = { min: number | null; max: number | null };
-export type Setting = Item & Bounds & { order: number; kind: Kind; options: Choice[]; value: Value | null };
+export type Setting = Item & Bounds & {
+  order: number; kind: Kind; options: Choice[]; value: Value | null; is_default: boolean;
+};
 export type Config = {
   id: string; path: string; exists: boolean; error: string | null; settings: Setting[];
 };
@@ -59,7 +61,8 @@ export function groupSettings(view: AppSettings) {
 
 export function groupSummary({ toggles, settings, actions }: SettingsCard) {
   const bools = settings.filter(s => s.kind === "bool");
-  const total = toggles.length + bools.length;
+  const unset = bools.filter(s => s.value === null).length;
+  const total = toggles.length + bools.length - unset;
   const on = toggles.filter(toggle => toggle.state === "on").length + bools.filter(s => s.value === true).length;
   const parts = [];
   if (total === 1) parts.push(t(on ? "groupOn" : "groupOff"));
@@ -67,6 +70,7 @@ export function groupSummary({ toggles, settings, actions }: SettingsCard) {
     const key = on === total ? "groupAllOn" : on === 0 ? "groupAllOff" : "groupSomeOn";
     parts.push(t(key).replace("{on}", String(on)).replace("{n}", String(total)));
   }
+  if (unset) parts.push(t("groupUnset").replace("{n}", String(unset)));
   const count = settings.length - bools.length;
   if (count) parts.push(t("groupSettings").replace("{n}", String(count)));
   if (actions.length) parts.push(t("groupActions").replace("{n}", String(actions.length)));
