@@ -34,6 +34,7 @@ name = "aineo-cli"
 version = "0.1.0"
 dependencies = [
  "aineo-core",
+ "aineo-handles",
  "aineo-mcp",
  "clap",
  "serde_json",
@@ -82,6 +83,13 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tempfile",
+]
+
+[[package]]
+name = "aineo-handles"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
