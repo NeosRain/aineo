@@ -2,7 +2,7 @@
 
 > AI 软件管理中枢：一个地方装、管、启动你所有的 AI 小软件，人和 Agent 都能用。
 
-**状态：早期版本，目前只支持 Windows x64。** 已发布 v0.1.0。配置方案、更新检查、设置搜索、「打开界面」已在主线，随下个版本发布。
+**状态：早期版本，目前只支持 Windows x64。** 已发布 v0.1.0。配置方案、更新检查、设置搜索、「打开界面」、接入体检已在主线，随下个版本发布。
 
 ## 能做什么
 
@@ -35,6 +35,7 @@ aineo list                          # 列出软件
 aineo settings <ID>                 # 看设置项、开关和操作
 aineo set <ID> <设置项> <值>         # 改设置，自动备份
 aineo run <ID>                      # 启动
+aineo check                         # 检查清单，指出哪里要改
 aineo mcp                           # 作为 MCP Server 运行
 ```
 
@@ -42,7 +43,7 @@ aineo mcp                           # 作为 MCP Server 运行
 
 ## 让 AI 适配软件
 
-跟 AI 说：「请读 `aineo guide`，给这个软件写清单，列出可改的设置、开关和操作。」规范全文见[接入规范](docs/integration.md)，清单字段见[清单格式](docs/manifest.md)。
+跟 AI 说：「请读 `aineo guide`，给这个软件写清单，列出可改的设置、开关和操作，运行 `aineo check <ID>`，改到没有『必须改』。」规范全文见[接入规范](docs/integration.md)，清单字段见[清单格式](docs/manifest.md)。
 
 ## 构建
 

@@ -4,7 +4,7 @@
 |---|---|---|
 | 工作流 | 可用 | `cargo xtask gate/worktree/dispatch/status/land`；`--resume` 可接续中断的会话；DeepSeek 接力、换号续跑暂未接 |
 | 核心库 | registry、launch、github-install、register-naming、activity 已合入 | M1 完成；#001 已修 |
-| CLI | list / info / register / uninstall / run / open / stop / install / update / mcp / version | 支持 --json |
+| CLI | list / info / register / uninstall / run / open / stop / install / update / check / mcp / version | 支持 --json |
 | MCP | `aineo mcp`（stdio），37 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 四批全部合入 |
 | 桌面界面 | 方案 B「列表+常驻详情」、详情页可折叠分组、打开界面、深浅色、自绘标题栏、托盘中枢、API 连接、迁移、分类、Agent 动态、发现页 | 单实例 |
 | 待修 | #016 自带解释器、用 `-m` 启动的软件会误认同一解释器的其他脚本，停止时误停 | #001–#015 已修 |
@@ -15,4 +15,5 @@
 | 配置方案 | `aineo profile export/preview/apply/undo/list`，桌面详情页「配置方案」，MCP 可套用（记动态、可撤回） | 待真机：桌面拖入 .aineo-profile、导出保存 |
 | 更新检查 | 每天首次打开桌面查一次，列表徽标、托盘「有 N 个更新」；`aineo outdated`；`aineo self-update` | 待下个 Release 后真机验收自我更新 |
 | 界面地址与分组 | 清单 `[ui]`、`group`、`process_args`，`aineo open <id>`，详情页和托盘的「打开界面」 | 待真机：装上新版后看桌面和托盘效果；现有软件的清单还没写这些字段 |
+| 接入体检 | `aineo check [<ID>]`，只读检查清单，指出哪里要改 | 真机 10 个软件已跑：1 个必须改，5 个只有建议，4 个没问题；要改的清单等用户点头 |
 | 搜索设置项 | 「我的软件」搜索框同时搜软件、设置项和开关，右侧直接改；需重启的在软件名旁提示 | 待真机：装上新版后改一项设置、点一次重启 |
