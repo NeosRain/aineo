@@ -133,6 +133,7 @@ use std::{
     fs,
     path::Path,
     process::{Command, Output},
+    time::{Duration, Instant},
 };
 
 fn aineo(root: &Path, args: &[&str]) -> Output {
@@ -339,6 +340,41 @@ fn 加wait时退出码跟随软件() {
 }
 
 #[test]
+fn 前台启动时输入输出照常传递() {
+    // 场景：前台启动软件，软件读到调用方的输入，输出和退出码传回调用方（issue #015）
+    use std::{io::Write, process::Stdio};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    #[cfg(windows)]
+    {
+        register_demo(root, "demo.cmd");
+        fs::write(
+            root.join("demo/demo.cmd"),
+            "@echo off\r\nset /p line=\r\necho received-%line%\r\nexit /b 37\r\n",
+        )
+        .unwrap();
+    }
+    #[cfg(not(windows))]
+    register_demo(root, "sh -c 'read line; echo received-$line; exit 37'");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aineo"))
+        .env("AINEO_HOME", root)
+        .args(["run", "demo", "--wait"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "hello").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(37), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "received-hello"
+    );
+}
+
+#[test]
 fn 启动不存在的软件报错() {
     // 场景：启动未登记的软件，非零退出并指出缺失的软件 ID
     let tmp = tempfile::tempdir().unwrap();
@@ -373,6 +409,62 @@ fn 运行记录损坏时列表保留软件并报告错误() {
     assert_eq!(fs::read_to_string(logs.join("run.json")).unwrap(), "{");
 }
 
+fn capture_launch(run: impl FnOnce(&Path) -> Output) -> Output {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    #[cfg(windows)]
+    register_demo(
+        root,
+        "powershell.exe -NoProfile -NonInteractive -Command 'Start-Sleep 20'",
+    );
+    #[cfg(not(windows))]
+    register_demo(root, "sleep 20");
+
+    let start = Instant::now();
+    let output = run(root);
+    let elapsed = start.elapsed();
+    let info = aineo(root, &["info", "demo", "--json"]);
+    let stop = aineo(root, &["stop", "demo"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(elapsed < Duration::from_secs(8), "捕获输出耗时 {elapsed:?}");
+    assert!(info.status.success(), "{info:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&info.stdout).unwrap()["running"],
+        true
+    );
+    assert!(stop.status.success(), "{stop:?}");
+    output
+}
+
+#[test]
+fn 捕获输出启动常驻软件立即返回() {
+    // 场景：脚本捕获启动命令的输出，立即收到已启动提示，软件仍在运行（issue #015）
+    let output = capture_launch(|root| aineo(root, &["run", "demo"]));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("已启动：demo")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn 经cmd管道启动也立即返回() {
+    // 场景：脚本捕获 cmd 管道的输出，立即收到过滤结果，软件仍在运行（issue #015）
+    use std::os::windows::process::CommandExt;
+
+    let output = capture_launch(|root| {
+        Command::new("cmd.exe")
+            .current_dir(Path::new(env!("CARGO_BIN_EXE_aineo")).parent().unwrap())
+            .env("AINEO_HOME", root)
+            .args(["/d", "/c"])
+            .raw_arg(r".\aineo.exe run demo | findstr demo")
+            .output()
+            .unwrap()
+    });
+    assert!(String::from_utf8_lossy(&output.stdout).contains("demo"));
+}
+
 #[test]
 fn 后台启动和停止同步到列表和详情() {
     // 场景：默认后台启动，列表和详情显示运行中，停止后运行标记消失
@@ -385,24 +477,15 @@ fn 后台启动和停止同步到列表和详情() {
     );
     #[cfg(not(windows))]
     register_demo(root, "sleep 5");
-    let start = std::time::Instant::now();
-    let mut cli = Command::new(env!("CARGO_BIN_EXE_aineo"))
-        .env("AINEO_HOME", root)
-        .args(["run", "demo"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    // Windows 子进程可能继承管道句柄，先等 CLI 进程退出，停止后再读到 EOF。
-    let status = cli.wait().unwrap();
+    let start = Instant::now();
+    let output = aineo(root, &["run", "demo"]);
     let elapsed = start.elapsed();
     let text = aineo(root, &["list"]);
     let list = aineo(root, &["list", "--json"]);
     let info = aineo(root, &["info", "demo", "--json"]);
     let stop = aineo(root, &["stop", "demo"]);
-    let output = cli.wait_with_output().unwrap();
-    assert!(status.success(), "{output:?}");
-    assert!(elapsed < std::time::Duration::from_secs(4));
+    assert!(output.status.success(), "{output:?}");
+    assert!(elapsed < Duration::from_secs(4));
     assert!(String::from_utf8(text.stdout).unwrap().contains("运行中"));
     assert_eq!(
         serde_json::from_slice::<Value>(&list.stdout).unwrap()["apps"][0]["running"],
