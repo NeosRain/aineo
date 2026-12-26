@@ -59,3 +59,11 @@ it("搜索结果的四种设置都标出默认值", () => {
   expect(rows[2]).toContain('value="早晨"');
   expect(rows[3]).toContain("无线");
 });
+
+it("详情和搜索都用文本框显示快捷键", () => {
+  // 场景：在详情和搜索结果里，多组快捷键显示为一个文本框。
+  const item: Setting = { ...flag, kind: "hotkey", value: ["F9", "Ctrl+K"] };
+  for (const terms of [undefined, ["显示"]]) {
+    expect(renderToStaticMarkup(<Row item={item} terms={terms}/>)).toMatch(/<input[^>]*value="F9, Ctrl\+K"/);
+  }
+});

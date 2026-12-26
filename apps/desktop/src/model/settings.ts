@@ -10,8 +10,8 @@ export function toggleState(state: Toggle["state"]) {
   return { checked: state === "on", mixed: state === "mixed" };
 }
 
-type Kind = "bool" | "number" | "select" | "text";
-export type Value = boolean | number | string;
+type Kind = "bool" | "number" | "select" | "text" | "hotkey";
+export type Value = boolean | number | string | string[];
 type Choice = { value: Value; label: string };
 type Bounds = { min: number | null; max: number | null };
 export type Setting = Item & Bounds & {
@@ -88,6 +88,7 @@ export function isExpanded(key: string, cardKeys: string[], saved: Expansion, fo
 export function displayValue(kind: Kind, value: Value | null, options: Choice[] = []) {
   if (kind === "bool") return value === true;
   if (kind === "select") return options.find(option => option.value === value)?.label ?? "";
+  if (kind === "hotkey") return Array.isArray(value) ? value.join(", ") : "";
   return String(value ?? "");
 }
 
@@ -96,6 +97,7 @@ export function parseValue(
 ) {
   if (kind === "bool") return typeof input === "boolean" ? input : undefined;
   if (typeof input !== "string") return undefined;
+  if (kind === "hotkey") return input.split(",").map(text => text.trim()).filter(Boolean);
   if (kind === "text") return input;
   // 下拉列表以索引作为标识，避免数字和同名字符串混淆。
   if (kind === "select") return options.find((_, i) => String(i) === input)?.value;

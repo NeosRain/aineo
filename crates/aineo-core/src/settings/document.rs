@@ -133,8 +133,7 @@ impl Document {
         self.lookup(s).and_then(Result::ok)
     }
 
-    /// 键缺失为 None，键存在但无法读成设置值时返回具体原因。
-    pub(crate) fn lookup(&self, s: &Setting) -> Option<Result<Value, &'static str>> {
+    fn raw_lookup(&self, s: &Setting) -> Option<Result<Value, &'static str>> {
         match self {
             Self::Yaml(doc) => doc.lookup(&s.key),
             Self::Json(doc) => {
@@ -186,14 +185,42 @@ impl Document {
                         .find(|o| text(&o.value) == raw)
                         .map(|o| o.value.clone())
                         .unwrap_or_else(|| raw.into())),
-                    Kind::Text => Ok(raw.into()),
+                    Kind::Text | Kind::Hotkey => Ok(raw.into()),
                 })
             }
         }
     }
 
+    /// 键缺失为 None，键存在但无法读成设置值时返回具体原因。
+    pub(crate) fn lookup(&self, s: &Setting) -> Option<Result<Value, &'static str>> {
+        let raw = self.raw_lookup(s)?;
+        Some(match raw {
+            Ok(value) if s.kind == Kind::Hotkey => {
+                crate::hotkeys::decode_value(s, &value).map_err(|_| "快捷键原值读不出")
+            }
+            other => other,
+        })
+    }
+
     pub fn edit(self, s: &Setting, v: Value, source: Option<&str>) -> Result<String, String> {
         let missing = || format!("设置项「{}」的路径「{}」与配置结构不符", s.id, s.key);
+        let (v, expected) = if s.kind == Kind::Hotkey {
+            if matches!(self.lookup(s), Some(Err(_))) {
+                return Err(format!("设置项「{}」原值读不出，不擅自改写", s.id));
+            }
+            let logical = crate::hotkeys::canonical_value(&v)?;
+            let old = self.raw_lookup(s).and_then(Result::ok);
+            let format = match &self {
+                Self::Json(_) => "json",
+                Self::Toml(_) => "toml",
+                Self::Ini(_) => "ini",
+                Self::Yaml(_) => "yaml",
+            };
+            let raw = crate::hotkeys::encode_value(old.as_ref(), s, &logical, format)?;
+            (raw, Some(logical))
+        } else {
+            (v, None)
+        };
         match self {
             Self::Yaml(doc) => doc.edit(s, v),
             Self::Json(mut doc) => {
@@ -220,7 +247,7 @@ impl Document {
                             .or_insert(Value::Null);
                     }
                 }
-                if item.is_array() || item.is_object() {
+                if s.kind != Kind::Hotkey && (item.is_array() || item.is_object()) {
                     return Err(missing());
                 }
                 *item = v;
@@ -284,7 +311,9 @@ impl Document {
                         .map_err(|e| format!("生成 INI 失败：{e}"))?;
                     String::from_utf8(bytes).map_err(|e| format!("INI 编码错误：{e}"))?
                 };
-                if Self::parse("ini", Some(&candidate))?.get(s).as_ref() != Some(&v) {
+                if Self::parse("ini", Some(&candidate))?.get(s).as_ref()
+                    != Some(expected.as_ref().unwrap_or(&v))
+                {
                     return Err(format!("INI 设置项「{}」回读值不一致", s.id));
                 }
                 Ok(candidate)

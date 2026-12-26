@@ -280,3 +280,27 @@ fn 同一文件的不同声明也合并备份() {
     undo(&h, "demo").unwrap();
     assert_eq!(settings::read_raw(&h, "demo", "data").unwrap(), RAW_DATA);
 }
+
+#[test]
+fn 快捷键可以导出再套用() {
+    // 场景：导出含两组快捷键的方案，改掉后套用，恢复原来的两组
+    let (_tmp, h, d) = sample(
+        "[[setting]]\nid='shot'\nlabel='截图'\nconfig='data'\nkey='shot'\ntype='hotkey'\nhotkey_format='portable-list'\n",
+    );
+    let path = d.join("config/data.json");
+    fs::write(
+        &path,
+        r#"{"shot":[{"portable":"F9"},{"portable":"Ctrl+F1"}]}"#,
+    )
+    .unwrap();
+    let profile = parse(&export(&h, "demo", "测试", "", None).unwrap()).unwrap();
+    assert_eq!(profile.settings["shot"], json!(["F9", "Ctrl+F1"]));
+    fs::write(&path, r#"{"shot":[]}"#).unwrap();
+    apply(&h, "demo", &profile).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        saved["shot"],
+        json!([{"portable":"F9"},{"portable":"Ctrl+F1"}])
+    );
+}

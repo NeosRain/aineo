@@ -39,6 +39,8 @@ pub struct Manifest {
     pub toggle: Vec<Toggle>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action: Vec<Action>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotkey: Vec<Hotkey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +221,15 @@ pub enum Kind {
     Text,
     Number,
     Select,
+    Hotkey,
+}
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum HotkeyFormat {
+    #[default]
+    Text,
+    PortableList,
+    Hotkeyf,
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Choice {
@@ -247,6 +258,10 @@ pub struct Setting {
     pub apply: Option<Apply>,
     pub true_value: Option<String>,
     pub false_value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotkey_format: Option<HotkeyFormat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled_by: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -288,6 +303,18 @@ pub struct Action {
     #[serde(default = "timeout")]
     pub timeout_secs: u64,
 }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Hotkey {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    pub keys: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled_by: Option<String>,
+}
 fn timeout() -> u64 {
     60
 }
@@ -295,6 +322,10 @@ fn restart() -> Apply {
     Apply::Restart
 }
 impl Setting {
+    pub fn hotkey_format(&self) -> HotkeyFormat {
+        self.hotkey_format.unwrap_or_default()
+    }
+
     pub fn bool_text(&self, on: bool) -> &str {
         if on {
             self.true_value.as_deref().unwrap_or("true")
@@ -331,6 +362,7 @@ impl Manifest {
             .chain(self.setting.iter().map(|x| &x.id))
             .chain(self.toggle.iter().map(|x| &x.id))
             .chain(self.action.iter().map(|x| &x.id))
+            .chain(self.hotkey.iter().map(|x| &x.id))
         {
             if !crate::id::is_valid_id(id) || !ids.insert(id) {
                 return Err(format!("设置声明的 ID「{id}」不合法或重复"));
@@ -342,6 +374,7 @@ impl Manifest {
             .map(|s| (&s.id, &mut s.group))
             .chain(self.toggle.iter_mut().map(|t| (&t.id, &mut t.group)))
             .chain(self.action.iter_mut().map(|a| (&a.id, &mut a.group)))
+            .chain(self.hotkey.iter_mut().map(|h| (&h.id, &mut h.group)))
         {
             if let Some(name) = group {
                 *name = name.trim().to_owned();
@@ -387,6 +420,43 @@ impl Manifest {
             if s.kind == Kind::Bool && s.bool_text(true) == s.bool_text(false) {
                 return Err(format!("设置项「{}」的布尔值不能相同", s.id));
             }
+            if s.kind != Kind::Hotkey && s.hotkey_format.is_some() {
+                return Err(format!(
+                    "设置项「{}」不是快捷键类型，不能写 hotkey_format",
+                    s.id
+                ));
+            }
+            if s.kind != Kind::Hotkey && s.enabled_by.is_some() {
+                return Err(format!(
+                    "设置项「{}」不是快捷键类型，不能写 enabled_by",
+                    s.id
+                ));
+            }
+            if s.kind == Kind::Hotkey {
+                if s.hotkey_format() == HotkeyFormat::PortableList && c.format != "json" {
+                    return Err(format!(
+                        "设置项「{}」的 hotkey_format=portable-list 只能用于 JSON 配置",
+                        s.id
+                    ));
+                }
+                if let Some(target) = &s.enabled_by {
+                    match self.setting.iter().find(|t| &t.id == target) {
+                        None => {
+                            return Err(format!(
+                                "设置项「{}」的 enabled_by 引用了不存在的设置项「{target}」",
+                                s.id
+                            ));
+                        }
+                        Some(t) if t.kind != Kind::Bool => {
+                            return Err(format!(
+                                "设置项「{}」的 enabled_by 必须引用布尔设置项「{target}」",
+                                s.id
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
             if let Some(value) = &s.default
                 && let Some(reason) = crate::settings::problem(s, value)
             {
@@ -424,6 +494,44 @@ impl Manifest {
         for a in &self.action {
             if a.timeout_secs == 0 || a.program.as_ref().is_some_and(|p| p.trim().is_empty()) {
                 return Err(format!("操作「{}」的超时或程序无效", a.id));
+            }
+        }
+        for h in &self.hotkey {
+            if h.keys.trim().is_empty() {
+                return Err(format!("固定快捷键「{}」的按键不能为空", h.id));
+            }
+            if let Err(reason) = crate::hotkeys::Combo::parse(&h.keys) {
+                return Err(format!("固定快捷键「{}」的按键写法无效：{reason}", h.id));
+            }
+            if let Some(target) = &h.enabled_by {
+                match self.setting.iter().find(|t| &t.id == target) {
+                    None => {
+                        return Err(format!(
+                            "固定快捷键「{}」的 enabled_by 引用了不存在的设置项「{target}」",
+                            h.id
+                        ));
+                    }
+                    Some(t) if t.kind != Kind::Bool => {
+                        return Err(format!(
+                            "固定快捷键「{}」的 enabled_by 必须引用布尔设置项「{target}」",
+                            h.id
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        for s in &mut self.setting {
+            if s.kind == Kind::Hotkey
+                && let Some(serde_json::Value::Array(items)) = &mut s.default
+            {
+                for item in items {
+                    if let Some(text) = item.as_str()
+                        && let Ok(combo) = crate::hotkeys::Combo::parse(text)
+                    {
+                        *item = serde_json::Value::String(combo.to_string());
+                    }
+                }
             }
         }
         Ok(())

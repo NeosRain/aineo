@@ -22,7 +22,7 @@ mod tests {
             .skip(1)
             .map(|part| part.split_once("```").unwrap().0)
             .collect();
-        let ids = ["collector", "tabletcam", "toggletaskbar"];
+        let ids = ["collector", "snapper", "tabletcam", "toggletaskbar"];
         assert_eq!(blocks.len(), ids.len());
         for (block, id) in blocks.into_iter().zip(ids) {
             crate::manifest::Manifest::parse(block, id).unwrap();

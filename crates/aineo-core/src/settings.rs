@@ -6,7 +6,7 @@ use crate::{
     backup::{self, Backup},
     home::Home,
     launch,
-    manifest::{Apply, Choice, ConfigFile, Kind, Setting},
+    manifest::{Apply, Choice, ConfigFile, HotkeyFormat, Kind, Setting},
     prefs,
     registry::{self, App, Result, checked_child, invalid, io_error},
     toggle::{self, Host, SystemHost, ToggleView},
@@ -127,6 +127,15 @@ pub(crate) fn parse(path: &Path, c: &ConfigFile, text: Option<&str>) -> Result<D
 }
 // 只用于展示和开关状态。配置方案仍通过 Document::get 读取文件原值。
 fn effective(doc: Option<&Document>, s: &Setting) -> (Value, bool) {
+    if s.kind == Kind::Hotkey {
+        let lookup = doc.and_then(|d| d.lookup(s));
+        return match (lookup, &s.default) {
+            (Some(Err(_)), _) => (Value::Null, false),
+            (None | Some(Ok(Value::Null)), Some(default)) => (default.clone(), true),
+            (None | Some(Ok(Value::Null)), None) => (Value::Array(vec![]), false),
+            (Some(Ok(value)), _) => (value, false),
+        };
+    }
     let Some(default) = &s.default else {
         // 旧清单照常显示能读出的原值。
         return (doc.and_then(|d| d.get(s)).unwrap_or(Value::Null), false);
@@ -141,6 +150,7 @@ fn effective(doc: Option<&Document>, s: &Setting) -> (Value, bool) {
                 Kind::Number => value.is_number(),
                 Kind::Text => value.is_string(),
                 Kind::Select => value.is_boolean() || value.is_number() || value.is_string(),
+                Kind::Hotkey => value.is_array(),
             };
             (if readable { value } else { Value::Null }, false)
         }
@@ -283,6 +293,23 @@ pub(crate) fn problem(s: &Setting, v: &Value) -> Option<&'static str> {
             }
             _ => None,
         },
+        Kind::Hotkey => {
+            let Some(items) = v.as_array() else {
+                return Some("应为快捷键文本数组");
+            };
+            if s.hotkey_format() != HotkeyFormat::PortableList && items.len() > 1 {
+                return Some("最多一组按键组合");
+            }
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return Some("应为快捷键文本数组");
+                };
+                if crate::hotkeys::Combo::parse(text).is_err() {
+                    return Some("按键组合无效");
+                }
+            }
+            None
+        }
         _ => None,
     }
 }

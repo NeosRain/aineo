@@ -11,6 +11,7 @@ pub mod check;
 mod fixtures;
 pub mod guide;
 pub mod home;
+pub mod hotkeys;
 pub mod id;
 pub mod install;
 pub mod launch;

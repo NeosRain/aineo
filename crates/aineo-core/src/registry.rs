@@ -453,6 +453,7 @@ pub fn register(home: &Home, path: &Path, options: RegisterOptions) -> Result<Ap
         setting: vec![],
         toggle: vec![],
         action: vec![],
+        hotkey: vec![],
         id,
         name,
         version: String::new(),
