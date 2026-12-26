@@ -253,6 +253,31 @@ fn 登记软件并留下动态() {
 }
 
 #[test]
+fn 软件还在运行时断开立即读到结束() {
+    // 场景：Agent 启动软件后断开，立即读到输出结束，软件仍在运行（issue #015）
+    let mut client = Client::connect();
+    let src = client.tmp.path().join("demo");
+    fs::create_dir(&src).unwrap();
+    #[cfg(windows)]
+    let entry = "powershell.exe -NoProfile -NonInteractive -Command 'Start-Sleep 20'";
+    #[cfg(not(windows))]
+    let entry = "sleep 20";
+    client.ok("register_app", json!({"path":src,"entry":entry}));
+    client.ok("launch_app", json!({"id":"demo"}));
+
+    let start = Instant::now();
+    drop(client.child.stdin.take());
+    assert!(client.output.fill_buf().unwrap().is_empty());
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(8),
+        "断开后等待输出结束耗时 {elapsed:?}"
+    );
+    let home = Home::new(client.tmp.path());
+    assert!(launch::try_status(&home, "demo").unwrap().is_running());
+}
+
+#[test]
 fn 启动读日志再停止() {
     // 场景：后台启动有输出的软件，读取日志再停止，详情应先运行后停止且保留输出
     let mut client = Client::connect();

@@ -5,9 +5,9 @@
 | 工作流 | 可用 | `cargo xtask gate/worktree/dispatch/status/land`；`--resume` 可接续中断的会话；DeepSeek 接力、换号续跑暂未接 |
 | 核心库 | registry、launch、github-install、register-naming、activity 已合入 | M1 完成；#001 已修 |
 | CLI | list / info / register / uninstall / run / open / stop / install / update / mcp / version | 支持 --json |
-| MCP | `aineo mcp`（stdio），31 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 四批全部合入 |
+| MCP | `aineo mcp`（stdio），37 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 四批全部合入 |
 | 桌面界面 | 方案 B「列表+常驻详情」、详情页可折叠分组、打开界面、深浅色、自绘标题栏、托盘中枢、API 连接、迁移、分类、Agent 动态、发现页 | 单实例 |
-| 待修 | #015 捕获输出运行 `aineo run`、`aineo open` 会卡到软件退出 | #001–#014 已修 |
+| 待修 | #016 自带解释器、用 `-m` 启动的软件会误认同一解释器的其他脚本，停止时误停 | #001–#015 已修 |
 | 远端仓库 | NeosRain/aineo（公开，HTTPS 推送） | 打 `v*` 标签由 `.github/workflows/release.yml` 自动发 Release |
 | 软件目录 | NeosRain/aineo-catalog（HTTPS 推送；设备 ~/.ssh/config 有 BOM，SSH 推不了） | 首个条目 ripgrep，真机经目录安装成功 |
 | 一行安装 | `install.ps1` + `aineo setup` + `cargo xtask package` | v0.1.0 已发布，真机 `irm` 安装到临时目录通过 |
