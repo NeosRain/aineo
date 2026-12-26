@@ -374,6 +374,9 @@ fn run_profile(home: &Home, action: ProfileCommand) -> Result<(), Box<dyn std::e
 }
 
 fn main() -> ExitCode {
+    if let Err(error) = aineo_handles::stop_inheriting() {
+        eprintln!("警告：未能清除所有句柄的继承标记，捕获输出时可能要等到软件退出：{error}");
+    }
     let command = match Cli::try_parse() {
         Ok(cli) => cli.command,
         Err(err) if err.use_stderr() => {
