@@ -2,7 +2,7 @@
 use aineo_core::{
     action, activity, backup,
     home::Home,
-    install, launch,
+    hotkeys, install, launch,
     manifest::{Manifest, Source},
     prefs,
     registry::{self, ScanError},
@@ -259,6 +259,29 @@ pub fn set_toggle(
 
 pub fn run_action(home: &Home, id: &str, key: &str) -> Result<action::ActionOutcome, String> {
     action::run(home, id, key).map_err(|e| format!("软件「{id}」：{e}"))
+}
+
+pub fn hotkeys_overview(home: &Home) -> hotkeys::Overview {
+    hotkeys::overview(home, &toggle::SystemHost)
+}
+
+pub fn hotkeys_check(
+    home: &Home,
+    id: &str,
+    key: &str,
+    combos: &[hotkeys::Combo],
+) -> Result<Vec<hotkeys::Row>, String> {
+    hotkeys::check(home, &toggle::SystemHost, id, key, combos).map_err(|e| e.to_string())
+}
+
+pub fn hotkeys_assign(
+    home: &Home,
+    id: &str,
+    key: &str,
+    combos: &[hotkeys::Combo],
+    clear: &[hotkeys::Combo],
+) -> Result<Vec<String>, String> {
+    hotkeys::assign(home, &toggle::SystemHost, id, key, combos, clear).map_err(|e| e.to_string())
 }
 
 pub fn get_prefs(home: &Home) -> Result<prefs::Prefs, String> {

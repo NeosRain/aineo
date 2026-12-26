@@ -22,6 +22,7 @@
   --surface: #fafafa;
   --scrim: #0004;
   --error: #a21b11;
+  --danger-soft: rgba(162,27,17,.09);
 }
 :root[data-theme=dark] {
   color-scheme: dark;
@@ -47,6 +48,7 @@
   --surface: #2c2c2c;
   --scrim: #0008;
   --error: #ffaaa0;
+  --danger-soft: rgba(255,170,160,.12);
 }
 :root {
   --clear: transparent;
@@ -339,3 +341,176 @@ dialog.migration { width: min(500px, 90vw); max-height: 85vh; overflow-y: auto; 
 }
 .catalog-grid footer button { min-width: 72px; }
 .discover dialog [role=status] { margin-top: 16px; }
+
+.hotkeys-page { max-width: 1080px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.hotkey-page-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.hotkey-page-header h1 { flex: 1 1 120px; }
+.hotkey-search { width: min(320px, 100%); margin-left: auto; }
+.hotkeys-page .tabs { margin-top: 0; }
+.hotkey-view-switch, .hotkey-keyboard-groups { display: flex; flex-wrap: wrap; gap: 6px; }
+.hotkey-view-switch button { height: 28px; }
+.shell .hotkey-filters button[aria-pressed=true],
+.shell .hotkey-keyboard-groups button[aria-pressed=true] {
+  background: var(--acc); color: var(--acc-fg); border-color: transparent;
+}
+.hotkey-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.hotkey-filters button { border-radius: 14px; height: 28px; padding: 0 12px; }
+.hotkey-filter-count { margin-left: 4px; opacity: .85; font-variant-numeric: tabular-nums; }
+.hotkey-table { border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow-x: auto; }
+.hotkey-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.2fr) minmax(130px, 1.1fr) minmax(140px, 1.6fr) minmax(88px, .8fr);
+  gap: 10px; align-items: center; width: 100%; padding: 8px 14px; min-height: 40px;
+  text-align: left; background: var(--clear); border: none; border-radius: 0;
+  white-space: normal; height: auto; color: inherit; font: inherit;
+}
+.shell button.hotkey-row {
+  display: grid; justify-content: stretch; align-items: center; height: auto; min-height: 40px;
+  padding: 8px 14px; border-radius: 0; white-space: normal;
+}
+.shell button.hotkey-row:enabled:hover { background: var(--hover); }
+.hotkey-table > .hotkey-row:not(.hotkey-table-head) { box-shadow: inset 0 1px 0 var(--line); }
+.hotkey-table-head { color: var(--fg2); font-size: 12px; min-height: 30px; }
+.hotkey-row > * { min-width: 0; }
+.hotkey-row-conflict { background: var(--danger-soft); }
+.shell button.hotkey-row.hotkey-row-conflict { background: var(--danger-soft); }
+.shell button.hotkey-row-conflict:enabled:hover { background: var(--danger-soft); filter: brightness(1.04); }
+.hotkey-row-disabled { opacity: .7; }
+.hotkey-col-key { display: flex; align-items: center; }
+.hotkey-col-app { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hotkey-col-feature { overflow-wrap: anywhere; }
+.hotkey-col-status {
+  display: flex; justify-content: flex-end; align-items: center; text-align: right;
+  color: var(--fg2); font-size: 12px;
+}
+.hotkey-status-conflict { color: var(--error); font-weight: 600; }
+.hotkey-owner { color: var(--fg2); }
+.hotkey-owner-hint { flex-basis: 100%; color: var(--fg2); font-size: 11.5px; }
+.hotkey-app-icon {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px;
+  border-radius: 5px; color: var(--white); font-size: 11px; font-weight: 600;
+}
+.hotkey-unset { color: var(--fg2); }
+.hotkey-row-error { display: block; color: var(--error); font-size: 11.5px; }
+.hotkey-footer { display: flex; justify-content: center; padding-top: 4px; }
+.hotkey-empty { color: var(--fg2); padding: 16px 0; }
+.hotkey-combo { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.hotkey-combo-part { display: inline-flex; align-items: center; gap: 3px; }
+.hotkey-combo kbd {
+  font: 600 12px "Segoe UI"; color: var(--fg); background: var(--card2);
+  border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px;
+  padding: 2px 7px;
+}
+.hotkey-plus { color: var(--fg3); }
+.hotkey-row-conflict .hotkey-combo kbd { border-color: var(--error); color: var(--error); }
+
+.hotkey-keyboard {
+  display: flex; flex-direction: column; gap: 5px; padding: 12px; background: var(--card);
+  overflow-x: auto;
+}
+.hotkey-key-row { display: flex; gap: 5px; }
+.hotkey-key {
+  position: relative; display: flex; flex-direction: column; align-items: stretch;
+  justify-content: flex-start; flex: 1; min-width: 0; height: 46px; padding: 3px 5px;
+  border-radius: 5px; border: 1px solid var(--line); background: var(--card2);
+  color: var(--fg); overflow: hidden; white-space: nowrap; font-size: 11px;
+}
+.hotkey-key-modifier { color: var(--fg2); }
+.shell button.hotkey-key {
+  flex: 1; min-width: 0; height: 46px; min-height: 46px; padding: 3px 5px;
+  border-radius: 5px; border: 1px solid var(--line); background: var(--card2);
+  color: var(--fg); display: flex; flex-direction: column; align-items: stretch;
+  justify-content: space-between; gap: 0; overflow: hidden; white-space: nowrap;
+  text-align: left; font-size: 11px;
+}
+.hotkey-key-name {
+  font-size: 11px; color: var(--fg2); line-height: 1.1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.hotkey-key-function {
+  display: block; font-size: 10.5px; font-weight: 600; color: var(--white);
+  line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 100%;
+}
+.hotkey-key-external {
+  background-color: var(--card2);
+  background-image: repeating-linear-gradient(45deg, var(--line2) 0 5px, transparent 5px 10px);
+  border-style: dashed;
+}
+.shell button.hotkey-key.hotkey-key-external {
+  background-color: var(--card2);
+  background-image: repeating-linear-gradient(45deg, var(--line2) 0 5px, transparent 5px 10px);
+  border-style: dashed;
+}
+.hotkey-key-external .hotkey-key-function { color: var(--fg); }
+.hotkey-key-conflict { border: 2px solid var(--error); box-shadow: inset 0 0 0 1px var(--error); }
+.shell button.hotkey-key.hotkey-key-conflict { border: 2px solid var(--error); box-shadow: inset 0 0 0 1px var(--error); }
+.hotkey-key-flag {
+  position: absolute; right: 2px; top: 2px; font-size: 9px; font-weight: 600;
+  color: var(--error); background: var(--card); border-radius: 3px; padding: 0 2px;
+}
+.hotkey-key-disabled { opacity: .6; }
+.hotkey-key-app .hotkey-key-name, .hotkey-key-app .hotkey-key-function { color: var(--white); }
+.shell button.hotkey-key.hotkey-key-app { background-image: none; }
+.shell .hotkey-key-dim { opacity: .3; }
+.shell button.hotkey-key[aria-pressed=true], .shell .hotkey-other-key[aria-pressed=true] {
+  outline: 2px solid var(--fg); outline-offset: 1px;
+}
+.hotkey-legend {
+  display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  color: var(--fg2); font-size: 12px;
+}
+.hotkey-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.hotkey-swatch {
+  display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+  border: 1px solid var(--line2); font-style: normal;
+}
+.hotkey-swatch-empty { background: var(--card2); }
+.hotkey-swatch-external {
+  background-image: repeating-linear-gradient(45deg, var(--line2) 0 3px, transparent 3px 6px);
+}
+.hotkey-swatch-conflict { border: 2px solid var(--error); }
+.hotkey-others h3 { margin: 6px 0; }
+.hotkey-other-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.shell .hotkey-other-key { height: auto; min-height: 28px; padding: 4px 8px; white-space: normal; }
+.hotkey-other-external {
+  background-image: repeating-linear-gradient(45deg, var(--line2) 0 5px, transparent 5px 10px);
+}
+.hotkey-key-detail {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--card);
+}
+.hotkey-key-detail h3 { margin-bottom: 4px; }
+.hotkey-feature-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px;
+  max-height: 260px; overflow-y: auto; padding: 2px;
+}
+.shell .hotkey-feature-list button {
+  height: auto; min-height: 34px; white-space: normal; text-align: left;
+  display: flex; justify-content: space-between; gap: 8px;
+}
+.hotkey-restarts { display: flex; flex-direction: column; gap: 6px; }
+.hotkey-restart {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+}
+.hotkey-dialog { width: min(540px, 92vw); }
+.hotkey-record-label { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+.hotkey-record, .hotkey-dialog select {
+  height: 32px; padding: 0 10px; background: var(--input);
+  border: 1px solid var(--line); border-bottom-color: var(--line2); border-radius: 5px;
+  color: var(--fg); max-width: 100%;
+}
+.hotkey-record { width: 100%; }
+.hotkey-editor-combos { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.hotkey-editor-combo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shell .hotkey-editor-combo button[aria-pressed=true], .shell .hotkey-editor-combos > button[aria-pressed=true] {
+  border-color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc);
+}
+.shell .hotkey-editor-combos > button { align-self: flex-start; }
+.hotkey-manual { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.hotkey-manual label { display: inline-flex; align-items: center; gap: 4px; }
+.hotkey-conflicts {
+  margin-top: 12px; padding: 10px 12px; border: 1px solid var(--error);
+  border-radius: 8px; background: var(--danger-soft);
+}
+.hotkey-conflict-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }

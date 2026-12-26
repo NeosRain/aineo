@@ -10,12 +10,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Add20Regular, Bot20Regular, CompassNorthwest20Regular,
-  Tag16Regular, Library20Regular, Search16Regular, Settings20Regular,
+  Tag16Regular, Keyboard20Regular, Library20Regular, Search16Regular, Settings20Regular,
 } from "@fluentui/react-icons";
 import { decide, type Link } from "./model/link";
 import { ProfileImport } from "./Profiles";
 import { Discover } from "./Discover";
 import { ActivityPage } from "./Activity";
+import { Hotkeys } from "./Hotkeys";
 import { ApiConnections } from "./ApiConnections";
 import { AddDialog } from "./AddDialog";
 import { Teardown } from "./Migration";
@@ -28,7 +29,7 @@ import { resultMessage, updateTarget, type UpdateReport, type UpdateResult } fro
 import { t } from "./i18n";
 import "./style.css";
 
-const pages = { library: Library20Regular, discover: CompassNorthwest20Regular,
+const pages = { library: Library20Regular, hotkeys: Keyboard20Regular, discover: CompassNorthwest20Regular,
   agent: Bot20Regular, settings: Settings20Regular };
 type Page = keyof typeof pages;
 type ListView = { apps: AppView[]; errors: { folder: string; reason: string }[] };
@@ -338,7 +339,7 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
   }, [page, revision, setPrefs]);
 
   useEffect(() => {
-    if (page !== "library" && page !== "agent") return;
+    if (page !== "library" && page !== "hotkeys" && page !== "agent") return;
     let active = true;
     let timer: number;
     async function read() {
@@ -410,7 +411,8 @@ export function App({ prefs, setPrefs, themeError }: Preferences & { themeError:
         {loadError && <p role="alert">{loadError}</p>}
         <Settings notify={notify} prefs={prefs} setPrefs={setPrefs} report={report}
           checking={checking} check={() => checkUpdates(true)}/>
-      </> : page === "agent" ?
+      </> : page === "hotkeys" ?
+        <Hotkeys apps={apps} restart={app => act(app, "restart")} notify={notify}/> : page === "agent" ?
         <>
         {error && <p role="alert">{error}</p>}
         <ActivityPage key={activityApp} initialApp={activityApp} apps={view?.apps ?? []}
