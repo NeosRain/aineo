@@ -80,7 +80,9 @@ MCP 用 `list_profiles(id)` 查看推荐方案。调用 `preview_profile` 时传
 
 ## 托盘托管
 
-清单写 `tray = true`，程序检测到环境变量 `AINEO_TRAY=1` 就不建托盘图标；托盘里要的功能用 `[[toggle]]`、`[[setting]]`、`[[action]]` 声明。
+所有列在托盘菜单里的软件都能直接使用清单声明的开关、布尔和单选设置、操作。需要接管自启的开关仍会打开主窗口，请用户确认。
+
+`tray = true` 只决定软件从 aineo 启动时是否让出自己的托盘图标。程序检测到环境变量 `AINEO_TRAY=1` 时就不建自己的图标。
 
 把 `tray = true` 放在第一个表头之前，仅在软件已实现判断时启用。省略时默认关闭。aineo 仅为自己启动的这个软件进程设置变量，外部双击或系统自启的实例拿不到这次注入，照常显示自己的图标。避免把 API 变量重命名为 `AINEO_TRAY`。
 
@@ -88,7 +90,7 @@ MCP 用 `list_profiles(id)` 查看推荐方案。调用 `preview_profile` 时传
 - Python 导入 os 后用 `if os.getenv("AINEO_TRAY") != "1": create_tray_icon()`。
 - C++/Qt 用 `if (qgetenv("AINEO_TRAY") != "1") trayIcon.show();`。
 
-用 `aineo tray` 或 MCP 的 `get_tray_menu` 查看菜单。运行中或声明了界面地址、开关、操作的软件会列出。布尔设置项显示为勾选项，select 显示为单选子菜单。未适配软件可启动、停止或打开详情。声明了界面地址时，第一项「打开界面」也可用。
+用 `aineo tray` 或 MCP 的 `get_tray_menu` 查看菜单。运行中或声明了界面地址、开关、操作的软件会列出。布尔设置项显示为勾选项，select 显示为单选子菜单。每个软件都可以启动或停止，也可以打开详情。声明了界面地址时，第一项「打开界面」也可用。
 
 Windows 11 上，未适配软件可在详情页选择「收进托盘溢出区」，默认关闭。经用户同意后也可用 `aineo tray fold <id> on` 开启，`aineo tray fold <id> off` 恢复。需要 Windows 已为入口程序记录托盘图标偏好。原值保存在 `apps/<id>/tray.json`，卸载 aineo 时两种模式都会先恢复。
 

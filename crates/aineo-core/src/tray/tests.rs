@@ -104,12 +104,12 @@ group="提示方式"
 
 #[test]
 fn 未分组项归入其他分组() {
-    // 场景：只有操作写了分组，未分组的开关和设置项一起归入其他，未适配时仍灰显。
+    // 场景：只有操作写了分组，未分组的开关和设置项一起归入其他。
     let items = tray_items(&format!("{HOTKEY}{ACTION}group='维护'"), false);
     assert_eq!(items[1]["label"], "其他");
     let others = items[1]["items"].as_array().unwrap();
     assert_eq!(fields(others, "key"), ["enabled", "visible"]);
-    assert!(others.iter().all(|i| i["enabled"] == false));
+    assert!(others.iter().all(|i| i.get("enabled").is_none()));
 }
 
 #[test]
@@ -211,24 +211,42 @@ fn 适配软件菜单完整() {
         items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
         ["启动", "运行", "重置", "打开详情"]
     );
-    assert!(items.iter().all(|i| i.enabled));
     assert!(matches!(
         items[1].kind,
         ItemKind::Toggle { checked: false, .. }
     ));
 }
 #[test]
-fn 未适配软件功能灰显() {
-    // 场景：未适配软件正在运行，仅停止和打开详情可用
+fn 未适配软件显示原名() {
+    // 场景：未适配软件正在运行，显示清单原名和停止项，仍标记为未托管。
     let a = sample(false, true);
     assert!(!a.adapted && a.running);
-    assert_eq!(a.name, "样例（未适配）");
-    let items = flat_items(&a.items);
-    assert_eq!(items[0].label, "停止");
+    assert_eq!(a.name, "样例");
+    assert_eq!(flat_items(&a.items)[0].label, "停止");
+}
+
+#[test]
+fn 未适配软件的功能与适配软件相同() {
+    // 场景：同一软件切换托管声明，开关、设置和操作相同，菜单项没有禁用字段。
+    let (_tmp, h, dir) = app("");
+    fs::write(dir.join("config/data.json"), r#"{"visible":true}"#).unwrap();
+    let items = |prefix: &str| {
+        fs::write(
+            dir.join("aineo.toml"),
+            format!("{prefix}{BASE}{HOTKEY}{ACTION}"),
+        )
+        .unwrap();
+        let a = menu_with_host(&h, &Fake::new(false, false)).pop().unwrap();
+        serde_json::to_value(a.items).unwrap()
+    };
+    let plain = items("");
+    assert_eq!(plain, items("tray=true\n"));
+    let entries = plain.as_array().unwrap();
     assert_eq!(
-        items.iter().map(|i| i.enabled).collect::<Vec<_>>(),
-        [true, false, false, true]
+        fields(entries, "kind"),
+        ["launch", "toggle", "bool", "action", "detail"]
     );
+    assert!(entries.iter().all(|i| i.get("enabled").is_none()));
 }
 #[test]
 fn 有界面的软件总在托盘列出() {
@@ -238,7 +256,6 @@ fn 有界面的软件总在托盘列出() {
     assert!(!a.running && !a.adapted);
     let items = flat_items(&a.items);
     assert_eq!(items[0].label, "打开界面");
-    assert!(items[0].enabled);
     assert_eq!(
         serde_json::to_value(&a.items[0]).unwrap()["kind"],
         "open_ui"

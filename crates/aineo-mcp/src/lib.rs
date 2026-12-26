@@ -593,7 +593,7 @@ impl Server {
         Ok(json!(guide::GUIDE).to_string())
     }
     #[tool(
-        description = "读取托盘菜单，包含运行状态、托管支持和可用的菜单项",
+        description = "读取托盘菜单，包含运行状态和可用的菜单项。adapted 只表示软件从 aineo 启动时是否让出托盘图标",
         annotations(read_only_hint = true)
     )]
     async fn get_tray_menu(&self) -> Result<String, String> {
