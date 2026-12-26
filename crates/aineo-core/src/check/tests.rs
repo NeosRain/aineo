@@ -227,15 +227,42 @@ fn 当前值与声明不符且不显示原值() {
 
 #[test]
 fn 共用程序没写明脚本必须改() {
-    // 场景：自带解释器需要现存脚本，沿用入口不重复报，外部解释器有参数时按前缀区分。
+    // 场景：自带和外部解释器未写参数或只写选项都提醒，写明模块则通过（issue #016）
     let (tmp, h, dir) = demo("");
+    let external = tmp.path().join("py.exe");
+    let path = dir.join("aineo.toml");
+    for exe in [dir.join("app/PythonW.exe"), external] {
+        fs::write(&exe, []).unwrap();
+        let text = BASE.replace("\"demo.exe\"", &format!("'{}'", exe.display()));
+        fs::write(&path, text.replace("[run]", "[run]\nargs=['-m','tools.a']")).unwrap();
+        assert!(inspect(&h).passed);
+        for args in [
+            "",
+            "args=['-u','-m']",
+            #[cfg(windows)]
+            "args=['/quiet']",
+        ] {
+            fs::write(&path, text.replace("[run]", &format!("[run]\n{args}"))).unwrap();
+            let r = inspect(&h);
+            assert_eq!(locations(&r, Level::Must), ["run.args"]);
+            let finding = &r.findings[0];
+            assert!(finding.problem.contains("误停"));
+            assert!(finding.fix.contains("脚本路径") && finding.fix.contains("-m"));
+        }
+    }
+}
+
+#[test]
+fn 参数里的脚本文件不在必须改() {
+    // 场景：入口和开关的脚本文件缺失时指出位置且不显示参数原文，沿用入口不重复报，补齐文件后通过（issue #016）
+    let (_tmp, h, dir) = demo("");
     let cwd = dir.join("app");
     for name in ["PythonW.exe", "NODE.exe"] {
         fs::write(cwd.join(name), []).unwrap();
     }
     let text = BASE
         .replace("demo.exe", "PythonW.exe")
-        .replace("[run]", "[run]\nargs=['main.py']")
+        .replace("[run]", "[run]\nargs=['-X','utf8','main.PY','later.py']")
         + "
 [[toggle]]
 id='default'
@@ -247,23 +274,24 @@ id='worker'
 label='后台'
 controls=['process']
 process='NODE.exe'
-process_args=['{app}/worker.js']";
+process_args=['--log=private.js','{app}/worker.js']";
     let path = dir.join("aineo.toml");
     fs::write(&path, text).unwrap();
     let r = inspect(&h);
     assert_eq!(locations(&r, Level::Must), ["run.args", "toggle.worker"]);
-    assert!(r.findings[0].problem.contains("误停"));
-    fs::write(cwd.join("main.py"), []).unwrap();
+    for finding in r.findings.iter().filter(|f| f.level == Level::Must) {
+        assert!(finding.problem.contains("脚本文件不存在"));
+    }
+    let output = serde_json::to_string(&r).unwrap();
+    for arg in ["utf8", "main.PY", "later.py", "private.js", "worker.js"] {
+        assert!(!output.contains(arg));
+    }
+    fs::write(cwd.join("main.PY"), []).unwrap();
+    assert_eq!(locations(&inspect(&h), Level::Must), ["toggle.worker"]);
     fs::write(cwd.join("worker.js"), []).unwrap();
     assert!(inspect(&h).passed);
-    let external = tmp.path().join("py.exe");
-    fs::write(&external, []).unwrap();
-    let text = BASE.replace("\"demo.exe\"", &format!("'{}'", external.display()));
-    fs::write(&path, &text).unwrap();
-    assert_eq!(locations(&inspect(&h), Level::Must), ["run.args"]);
-    fs::write(&path, text.replace("[run]", "[run]\nargs=['-m','demo']")).unwrap();
-    assert!(inspect(&h).passed);
 }
+
 #[test]
 fn 超过八项设置没分组才提醒() {
     // 场景：九项未分组时提醒，给其中一项分组后只剩八项，不再提醒。

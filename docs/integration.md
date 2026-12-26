@@ -11,7 +11,7 @@
 | `[run]`、`[source]` | `program` 相对 `cwd` 或由 PATH 查找，`args` 逐项传参。自带本体用 `kind="copy"` 和 `cwd="app"`，原地登记用 `local` 和绝对路径。 |
 | `[[config]]` | `path` 相对软件文件夹或为绝对路径。可用 `{dir}`、`{app}`、`%APPDATA%`、`%LOCALAPPDATA%`、`%USERPROFILE%`、`%PROGRAMDATA%`。按扩展名推断 `format`（json、toml、ini、yaml），`.yaml` 和 `.yml` 均推断为 `yaml`。`apply` 默认 restart，支持 hot。只写这一段即可编辑原文。 |
 | `[[setting]]` | `config` 引用配置文件 ID。INI 的 `key` 写节.键，JSON/TOML/YAML 用点分路径，如 `items.0.name`。YAML 只改单文档中已有的标量，避开锚点和别名。支持 bool、text、number、select。下拉项必填 `options`，INI 布尔值默认 true/false，可指定 `true_value="1"`、`false_value="0"`。可单项覆盖 `apply`。 |
-| `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项。process 默认查找入口，用 `run.args` 识别。可用 `process` 指定程序，用字符串数组 `process_args` 指定识别参数，写了就按它核对，两者均支持路径变量。**共用解释器必须在对应的参数数组中写明脚本**，以免误停其他软件。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
+| `[[toggle]]` | `controls` 可组合。setting 引用布尔设置项。process 默认查找入口，用 `run.args` 识别。可用 `process` 指定程序，用字符串数组 `process_args` 指定识别参数，写了就按它核对，两者均支持路径变量。**共用解释器必须在对应的参数数组中写明脚本路径，或用 `-m` 加模块名**，以免误停其他软件。autostart 指定已有计划任务或 `{ run_key="名称" }`（HKCU Run）。打开时先启用自启再启动，关闭时先结束进程再停用自启。 |
 | `[[action]]` | 仅运行一次。`program` 默认用入口，`args` 默认空，可用路径变量。超时 `timeout_secs` 默认 60 秒，标准输出、错误各限 64 KiB。 |
 
 ## 界面地址与分组
@@ -204,7 +204,7 @@ autostart = { schtask = "AutoHideTaskbarToggle" }
 
 写好或修改清单后，运行 `aineo check <id>`。省略 ID 会检查全部软件，并按软件汇总。加 `--json` 可让 AI 按 `at` 定位声明，读 `problem` 和 `fix` 了解原因和改法。体检只读，不会启动软件、查询进程、联网探测界面或自动改文件。
 
-- **必须改**（`must`）表示可能出错或误停其他软件。先按行号修正清单，再核对工作目录、程序路径和计划任务名。共用解释器时，把实际存在的脚本路径单独写进 `run.args` 或开关的 `process_args`。配置文件读不出时检查路径、编码和格式，设置值不符时核对类型、范围和选项。
+- **必须改**（`must`）表示可能出错或误停其他软件。先按行号修正清单，再核对工作目录、程序路径和计划任务名。共用解释器时，在 `run.args` 或开关的 `process_args` 中单独写出脚本路径，或用 `-m` 加模块名，例如 `["-m", "tools.a"]`。提示脚本文件不存在时，从 `run.cwd` 核对相对路径。配置文件读不出时检查路径、编码和格式，设置值不符时核对类型、范围和选项。
 - **建议改**（`should`）表示需要核实或可以改进。配置文件或键可能要等软件首次保存才生成。确认路径后再查，避免为了消除提示写入猜测的值。补齐简介、主分类和界面地址，给较多的设置项分组。若文本设置确实存放凭据，移除对应的设置项声明。
 
 有「必须改」时退出码为 1。只有建议或没有发现问题时退出码为 0。修改后再运行一次体检，确认没有「必须改」。
