@@ -5,6 +5,7 @@
 - 证据：真机上「拾页」（`…/tools/desktop.py`）没启动，被认成「漫步者音量」（`volume.pyw`），两者入口都是 `pythoncore-3.15-64/pythonw.exe`
 - 模块：`launch::external_process`、`toggle::system::matching_processes`、`toggle::{status,running,process}`
 - 根因：识别外部进程只比对可执行文件路径，没有用入口的参数。入口 = 程序 + 参数 + 工作目录，靠参数区分的入口只比程序就不唯一。`controls=["process"]` 的开关走同一个匹配，读状态和关闭都受影响，关闭时会结束所有同解释器的进程
-- 状态：修复中（openspec `entry-args-match`）
+- 状态：已关
 - 测试：见规格场景清单
 - 关联：#004（当时引入按路径匹配外部进程）
+修复：9d6c79e · 测试：`launch::tests::同一解释器跑别的脚本不算运行中`、`共用解释器时只停止自己的脚本`、`真实进程按脚本区分`、`别人的进程核对不了时不影响本软件`，`toggle::tests::进程开关只认自己的脚本`、`同一解释器的开关可指定另一个脚本` · 版本：main
