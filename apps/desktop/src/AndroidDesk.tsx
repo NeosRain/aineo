@@ -7,10 +7,13 @@ import { point, feedback, paint, type Point, type Source, type Mark } from "./mo
 import type { Board } from "./model/projects";
 import { AndroidSend } from "./AndroidSend";
 import { annotatedText, changeProject, regionBounds } from "./model/android";
+import { AndroidCompare } from "./AndroidCompare";
+import { aligned, copyFrame, sameTarget } from "./model/androidCompare";
 import "./android.css";
 
 type Device = { serial: string; transport: number; model: string; state: string };
 type Shot = {
+  connection: string;
   id: string;
   projectId: string;
   source: Source;
@@ -30,6 +33,19 @@ export function AndroidDesk({ focus, notify }: Props) {
   const [error, setError] = useState("");
   const [refresh, reload] = useState(0);
   const [shot, freeze] = useState<Shot>();
+  const [baseline, setBaseline] = useState<{
+    projectId: string;
+    connection: string;
+    base: HTMLCanvasElement;
+  }>();
+  const [after, setAfter] = useState<HTMLCanvasElement>();
+  const before = baseline && sameTarget(baseline, project, selected) ? baseline.base : undefined;
+  const comparing = !!before && !!after;
+  function clearBaseline() {
+    setBaseline(undefined);
+    setAfter(undefined);
+  }
+  useEffect(clearBaseline, [project, selected]);
   const [history, save] = useState<Shot[]>([]);
   const [ready, setReady] = useState(false);
   const [failure, fail] = useState("");
@@ -177,11 +193,10 @@ export function AndroidDesk({ focus, notify }: Props) {
   function capture() {
     const el = canvas.current;
     if (!el || !device || !ready || shot || (drag.current && !drag.current.quick)) return;
-    const base = document.createElement("canvas");
-    base.width = el.width;
-    base.height = el.height;
-    base.getContext("2d")!.drawImage(el, 0, 0);
+    if (comparing) return;
+    const base = copyFrame(el);
     freeze({
+      connection: selected,
       id: crypto.randomUUID(),
       projectId: project,
       base,
@@ -318,6 +333,21 @@ export function AndroidDesk({ focus, notify }: Props) {
     freeze(undefined);
   }
   const disabled = !ready || busy;
+  function pin() {
+    if (!device || !canvas.current || drag.current) return;
+    if (shot ? !sameTarget(shot, project, selected) : disabled) return;
+    setBaseline({ projectId: project, connection: selected, base: shot?.base ?? copyFrame(canvas.current) });
+    notify("已固定改前画面，修改后点「对比当前」");
+  }
+  function compare() {
+    const el = canvas.current;
+    if (!before || !el || disabled || shot || drag.current) return;
+    if (!aligned(before, el)) {
+      notify("方向或比例已变化，请转回原方向或替换基准");
+      return;
+    }
+    setAfter(copyFrame(el));
+  }
   return (
     <div className="ph ph-stack ad">
       <div className="ph-row">
@@ -362,10 +392,15 @@ export function AndroidDesk({ focus, notify }: Props) {
       {(error || failure) && <p role="alert">{error || failure}</p>}
       <div className="ad-body">
         <div className="ad-stage">
+          {before && after && <AndroidCompare before={before} after={after} exit={() => setAfter(undefined)} />}
           <canvas
+            inert={comparing}
             ref={canvas}
             aria-label="安卓画面"
-            style={{ display: shot || ready ? "block" : "none", cursor: shot ? "crosshair" : "pointer" }}
+            style={{
+              display: !comparing && (shot || ready) ? "block" : "none",
+              cursor: shot ? "crosshair" : "pointer",
+            }}
             tabIndex={0}
             onKeyDown={(e) => {
               if (
@@ -463,7 +498,7 @@ export function AndroidDesk({ focus, notify }: Props) {
               </div>
             </form>
           )}
-          {!shot && !ready && (
+          {!comparing && !shot && !ready && (
             <div>
               <Phone20Regular />
               <h2>
@@ -474,7 +509,32 @@ export function AndroidDesk({ focus, notify }: Props) {
           )}
         </div>
         <aside inert={!!region} className="ph-box ph-stack">
-          {!shot ? (
+          {before && after ? (
+            <>
+              <h2>改前改后对比</h2>
+              <strong>左侧改前 · 右侧改后</strong>
+              <small>拖动画面上的分割线。两张图已冻结，可放心拖动。</small>
+              <small>
+                {name} · {device?.model}
+                <br />
+                改前 {before.width} × {before.height}
+                <br />
+                改后 {after.width} × {after.height}
+              </small>
+              <button className="primary" onClick={() => setAfter(undefined)}>
+                返回投屏
+              </button>
+              <button
+                onClick={() => {
+                  setBaseline({ projectId: project, connection: selected, base: after });
+                  setAfter(undefined);
+                }}
+              >
+                用改后替换基准
+              </button>
+              <button onClick={clearBaseline}>清除基准</button>
+            </>
+          ) : !shot ? (
             <>
               <h2>{device?.model || "设备调试"}</h2>
               <small>
@@ -487,6 +547,23 @@ export function AndroidDesk({ focus, notify }: Props) {
               <button className="primary" disabled={!ready} onClick={capture} title="Ctrl + Shift + S">
                 <Camera20Regular /> 批注
               </button>
+              {before ? (
+                <>
+                  <button className="primary" disabled={disabled} onClick={compare}>
+                    对比当前
+                  </button>
+                  <div className="ph-row">
+                    <button disabled={disabled} onClick={pin}>
+                      替换基准
+                    </button>
+                    <button onClick={clearBaseline}>清除基准</button>
+                  </div>
+                </>
+              ) : (
+                <button disabled={disabled} onClick={pin}>
+                  固定改前画面
+                </button>
+              )}
               <div className="ph-row">
                 <button disabled={disabled} onClick={() => send({ kind: "back" })}>
                   返回
@@ -541,6 +618,9 @@ export function AndroidDesk({ focus, notify }: Props) {
                 <button onClick={resume}>完成并返回</button>
               </div>
               <small>{feedback(shot.source, "")}</small>
+              {sameTarget(shot, project, selected) && (
+                <button onClick={pin}>{before ? "用原图替换基准" : "用原图固定基准"}</button>
+              )}
               <div className="ph-row">
                 {(["框选", "圈选", "箭头", "文字"] as const).map((k) => (
                   <button key={k} aria-pressed={tool === k} onClick={() => setTool(k)}>
