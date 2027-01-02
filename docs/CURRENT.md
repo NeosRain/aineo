@@ -11,7 +11,7 @@
 | 元工具中心 | 本机 Skill、环境、组件与模拟器自动发现，新建项目预选复用并生成 Codex 和 Claude 技能入口。内置开工和 13 个多端适配 Skill，项目详情可自检和补齐缺失入口 | 扫描命令 `neoflow project discover`，桌面与 CLI 共用根目录。设备需借用与归还 |
 | 安卓工作台 | 选设备后左键拖动、滚轮翻页、右键点按或框选批注。实时模式下点设备输入框后可键入英文，中文用右侧输入框或 Ctrl+V 写入设备剪贴板并粘贴。支持复制和项目会话直发。点「固定改前画面」或从批注页选「用原图固定基准」，改后点「对比当前」拖动查看，切换项目或设备清空基准 | 需要 PATH 中的 adb。将 scrcpy 2.7 的 scrcpy-server 放在安装根目录 tools/scrcpy-2.7/，校验值见 android/stream.rs。缺少文件或 WebCodecs 时显示截图模式。直发用 Node.js 24 和 Codex 或 CC Desk，标注图保存在本机 android-feedback，发送内容包括本机图片路径。 |
 | CLI | dev / project / message / list / info / register / uninstall / run / open / stop / install / update / check / mcp / version | 支持 --json |
-| MCP | `neoflow mcp`（stdio），40 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 含 list_projects、borrow_device、release_device |
+| MCP | `neoflow mcp`（stdio），44 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 含 list_projects、borrow_device、release_device 和[四项功能经验工具](projects.md#功能经验库) |
 | 桌面界面 | 方案 B「列表+常驻详情」、详情页可折叠分组、打开界面、深浅色、自绘标题栏、托盘中枢、API 连接、迁移、分类、项目文件夹、Agent 动态、发现页 | 单实例。「我的软件」底部可新建文件夹并批量收纳软件 |
 | 待修 | 无 | 托盘刷新后的退出命令已修，见 #030 |
 | 远端仓库 | NeosRain/NeoFlow（公开，HTTPS 推送） | 打 `v*` 标签由 `.github/workflows/release.yml` 自动发 Release |
