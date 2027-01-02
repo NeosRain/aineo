@@ -25,6 +25,7 @@ import {
   type Ticket,
 } from "./model/projects";
 import { ProjectForm, ResourceForm } from "./ProjectForms";
+import { useTools } from "./useTools";
 import { ProjectStart } from "./ProjectStart";
 import "./projects.css";
 
@@ -239,7 +240,7 @@ export function Home({ hub, commits }: { hub: Hub; commits: Commits }) {
               </button>
               <button onClick={() => navigate("projects")}>全部项目</button>
               <button className="ph-link" onClick={() => navigate("resources")}>
-                资源库
+                元工具中心
               </button>
             </div>
           </div>
@@ -359,7 +360,7 @@ export function Home({ hub, commits }: { hub: Hub; commits: Commits }) {
             ＋ 添加项目
           </button>
           <button className="ph-link" onClick={() => navigate("resources")}>
-            资源库 <ChevronRight16Regular />
+            元工具中心 <ChevronRight16Regular />
           </button>
         </div>
       )}
@@ -606,7 +607,10 @@ function ProjectDetail({
           ‹ 返回
         </button>
         <h1>{p.name}</h1>
-        <button onClick={()=>navigate("android",p.id)}><Phone20Regular/>安卓工作台</button>
+        <button onClick={() => navigate("android", p.id)}>
+          <Phone20Regular />
+          安卓工作台
+        </button>
         <button className="ph-end" onClick={change}>
           编辑项目
         </button>
@@ -685,7 +689,7 @@ function ProjectDetail({
         <div className="ph-row">
           <h2>共用资源</h2>
           <button className="ph-link" onClick={() => navigate("resources")}>
-            资源库
+            元工具中心
           </button>
         </div>
         {!links.length && <small>在「编辑项目」里选择已有的 Skill、设备与工具。</small>}
@@ -803,7 +807,7 @@ function Relations({ hub, open }: { hub: Hub; open: (id: string) => void }) {
       <div className="ph-row">
         <small>选中项目或资源，查看共用关系 · {selected.length} 条</small>
         {p && <button onClick={() => open(p.id)}>进入项目</button>}
-        <button onClick={() => navigate("resources", r?.id)}>{r ? "资源详情" : "资源库"}</button>
+        <button onClick={() => navigate("resources", r?.id)}>{r ? "资源详情" : "元工具中心"}</button>
       </div>
     </>
   );
@@ -866,7 +870,19 @@ function Resources({ hub }: { hub: Hub }) {
   const [form, setForm] = useState(false);
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState(focus);
-  const r = board.resources.find((item) => item.id === selected);
+  const { tools, found, loading, skills, scan, warnings } = useTools(board);
+  const [query, setQuery] = useState("");
+  const r = tools.find((item) => item.id === selected);
+  const skill = skills.find((item) => r?.target === "builtin:" + item.key);
+  const registered = board.resources.some((item) => item.id === selected);
+  const items = tools.filter(
+    (o) =>
+      (!filter ||
+        (filter === "adaptive"
+          ? o.target.startsWith("builtin:") && o.target !== "builtin:starter"
+          : o.kind === filter)) &&
+      o.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
   const related = (id: string) =>
     board.projects.filter((p) => p.stage !== "archived" && linkedResources(board.projects, p).includes(id));
   if (form)
@@ -882,15 +898,43 @@ function Resources({ hub }: { hub: Hub }) {
   return (
     <>
       <div className="ph-row">
-        <h1>资源库</h1>
+        <h1>元工具中心</h1>
         {r ? (
           <button onClick={() => setSelected("")}>全部资源</button>
         ) : (
-          <button className="primary" onClick={() => setForm(true)}>
-            ＋ 登记资源
-          </button>
+          <>
+            <button disabled={loading} onClick={scan}>
+              {loading ? "发现中…" : "重新扫描"}
+            </button>
+            <button className="primary" onClick={() => setForm(true)}>
+              ＋ 登记资源
+            </button>
+          </>
         )}
       </div>
+      {!r && (
+        <div className="ph-row">
+          <input
+            className="ph-grow"
+            aria-label="搜索元工具"
+            placeholder="搜技能、设备、组件…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <small>
+            已登记 {board.resources.length} · 本机发现{" "}
+            {found.filter((o) => !o.target.startsWith("builtin:")).length} · 内置 {skills.length}
+          </small>
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <details>
+          <summary>部分目录无法扫描 · {warnings.length}</summary>
+          {warnings.map((v, i) => (
+            <p key={i}>{v}</p>
+          ))}
+        </details>
+      )}
       {r && (
         <section className="ph-box ph-stack">
           <div className="ph-row">
@@ -903,18 +947,28 @@ function Resources({ hub }: { hub: Hub }) {
               用于新项目
             </button>
           </div>
-          <p>{r.target}</p>
+          {skill ? (
+            <>
+              <p>{skill.guide}</p>
+              <small>参考资料 · {skill.source}</small>
+            </>
+          ) : (
+            <p>{r.target}</p>
+          )}
+          {!registered && <small>用于新项目时自动登记，以后可直接复用。</small>}
           {r.kind === "software" && hub.apps.some((a) => a.id === r.target) && (
             <div>
               <button onClick={() => navigate("library", r.target)}>打开软件详情</button>
             </div>
           )}
-          <details>
-            <summary>管理引用</summary>
-            <button disabled={saving} onClick={() => edit({ action: "forget", resource: r.id })}>
-              移除登记，保留原件
-            </button>
-          </details>
+          {registered && (
+            <details>
+              <summary>管理引用</summary>
+              <button disabled={saving} onClick={() => edit({ action: "forget", resource: r.id })}>
+                移除登记，保留原件
+              </button>
+            </details>
+          )}
         </section>
       )}
       {(!r || r.kind === "device") && (board.queue.length > 0 || r) && (
@@ -948,30 +1002,31 @@ function Resources({ hub }: { hub: Hub }) {
             <button aria-pressed={!filter} onClick={() => setFilter("")}>
               全部
             </button>
+            <button aria-pressed={filter === "adaptive"} onClick={() => setFilter("adaptive")}>
+              多端适配
+            </button>
             {Object.entries(kinds).map(([k, title]) => (
               <button aria-pressed={filter === k} key={k} onClick={() => setFilter(k)}>
                 {title}
               </button>
             ))}
           </div>
-          {board.resources
-            .filter((o) => !filter || o.kind === filter)
-            .map((o) => (
-              <button className="ph-tile" key={o.id} onClick={() => setSelected(o.id)}>
+          <div className="ph-tools">
+            {items.map((o) => (
+              <button className="ph-tile" title={o.target} key={o.id} onClick={() => setSelected(o.id)}>
                 {o.kind === "device" ? <Phone20Regular /> : <Box20Regular />}
                 <span className="ph-grow">
                   {o.name}
                   <small>
-                    {kinds[o.kind]} · {o.target}
+                    {kinds[o.kind]} · {o.target.startsWith("builtin:") ? "内置" : o.target}
                   </small>
                 </span>
-                <small>{related(o.id).length} 个项目</small>
+                <small>{found.includes(o) ? "查看" : related(o.id).length + " 个项目"}</small>
                 <ChevronRight16Regular />
               </button>
             ))}
-          {!board.resources.length && (
-            <p className="ph-box">从本机登记一份 Skill、组件、开发环境或设备，建项目时直接选用。</p>
-          )}
+          </div>
+          {!loading && !items.length && <p className="ph-box">没有匹配的元工具，可手动登记。</p>}
           <h2>我的流程模板</h2>
           {!board.templates.length && <small>在添加项目时展开「调整工作流」保存模板。</small>}
           {board.templates.map((t) => (

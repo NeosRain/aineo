@@ -6,6 +6,8 @@ use serde_json::json;
 pub enum Project {
     /// 输出看板、资源、模板和借用队列
     List,
+    /// 只读发现本机尚未登记的元工具
+    Discover,
     /// 查看本项目的开工指引和当前资源
     Brief { project: String },
     /// 按项目操作 JSON 修改看板，--revision 可防止覆盖并发更新
@@ -26,6 +28,7 @@ pub enum Project {
 pub fn run(home: &Home, cmd: Project) -> Result<(), Box<dyn std::error::Error>> {
     let result = match cmd {
         Project::List => json!(projects::load(home)?),
+        Project::Discover => json!(projects::discover(home)?),
         Project::Brief { project } => {
             println!("{}", projects::load(home)?.brief(&project)?);
             return Ok(());
