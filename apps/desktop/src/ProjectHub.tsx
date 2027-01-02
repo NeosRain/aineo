@@ -27,6 +27,7 @@ import {
 import { ProjectForm, ResourceForm } from "./ProjectForms";
 import { useTools } from "./useTools";
 import { SkillCheck } from "./SkillCheck";
+import { ProjectGit } from "./ProjectGit";
 import { ProjectStart } from "./ProjectStart";
 import "./projects.css";
 
@@ -402,7 +403,7 @@ function Projects({ hub }: { hub: Hub }) {
         </button>
       </div>
       <div className="ph-row">
-        {["看板", "关系画板", "想法", "归档与合并"].map((label) => (
+        {["看板", "Git", "关系画板", "想法", "归档与合并"].map((label) => (
           <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
             {label}
           </button>
@@ -422,7 +423,9 @@ function Projects({ hub }: { hub: Hub }) {
           </label>
         )}
       </div>
-      {tab === "想法" ? (
+      {tab === "Git" ? (
+        <ProjectGit open={open} />
+      ) : tab === "想法" ? (
         <Ideas
           hub={hub}
           create={(item) => {
@@ -686,6 +689,7 @@ function ProjectDetail({
           </button>
         </div>
       </section>
+      <ProjectGit project={p.id} />
       <section className="ph-box ph-stack">
         <div className="ph-row">
           <h2>共用资源</h2>

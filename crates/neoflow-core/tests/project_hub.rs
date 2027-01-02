@@ -458,6 +458,81 @@ fn 一句话开工和排期一起提交() {
 }
 
 #[test]
+fn 项目总览区分待提交和待推送() {
+    // 场景：同一分支有本地提交和多类文件变化，无上游、普通目录和缺失目录分别显示
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    change(&h, create("普通", json!([]))).unwrap();
+    change(&h, create("失效", json!([]))).unwrap();
+    let board = change(&h, create("日程", json!([]))).unwrap();
+    let p = &board.projects[0];
+    fs::rename(&board.projects[1].path, tmp.path().join("已移走")).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&p.path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", tmp.path().join("no-config"))
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    let initial = p.git_status().unwrap().unwrap();
+    assert_eq!(initial.branch, "main");
+    assert!(initial.upstream.is_none() && initial.ahead.is_none());
+    assert_eq!(initial.changed, 2);
+    git(&["add", "."]);
+    git(&["commit", "-m", "起点"]);
+    git(&["remote", "add", "origin", "."]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["branch", "--set-upstream-to=origin/main"]);
+    assert_eq!(p.git_status().unwrap().unwrap().ahead, Some(0));
+    git(&["commit", "--allow-empty", "-m", "本地提交"]);
+    fs::write(p.path.join("AGENTS.md"), "已暂存").unwrap();
+    git(&["add", "AGENTS.md"]);
+    fs::write(p.path.join("AGENTS.md"), "继续修改").unwrap();
+    fs::write(p.path.join("新 功能.txt"), "未跟踪").unwrap();
+    let rows = board.git_overview(None);
+    assert!(rows[1].error.is_some());
+    assert!(rows[2].status.is_none() && rows[2].error.is_none());
+    let status = rows[0].status.as_ref().unwrap();
+    assert_eq!(status.upstream.as_deref(), Some("origin/main"));
+    assert_eq!((status.ahead, status.behind), (Some(1), Some(0)));
+    assert_eq!(status.changed, 2);
+    assert!(
+        status
+            .files
+            .iter()
+            .any(|f| f.path == "新 功能.txt" && f.code == "??")
+    );
+    assert!(
+        status
+            .files
+            .iter()
+            .any(|f| f.path == "AGENTS.md" && f.code == "MM")
+    );
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["switch", "-c", "older", "HEAD~1"]);
+    git(&["branch", "--set-upstream-to=origin/main"]);
+    assert_eq!(p.git_status().unwrap().unwrap().behind, Some(1));
+    git(&["switch", "--detach"]);
+    assert!(p.git_status().unwrap().unwrap().detached);
+}
+
+#[test]
 fn 只看登记仓库最近提交() {
     // 场景：已有工程显示本地提交，普通子目录不继承上级仓库，缺失目录独立报错（issue #031）
     let tmp = tempfile::tempdir().unwrap();

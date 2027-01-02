@@ -8,6 +8,8 @@ pub enum Project {
     List,
     /// 只读发现本机尚未登记的元工具
     Discover,
+    /// 本地工作区和上游记录，缺省列出所有未归档项目
+    Git { project: Option<String> },
     /// 检查项目 Skill。显式指定 --fill 和当前修订号才补齐缺失入口
     Skills {
         project: String,
@@ -37,6 +39,7 @@ pub fn run(home: &Home, cmd: Project) -> Result<(), Box<dyn std::error::Error>> 
     let result = match cmd {
         Project::List => json!(projects::load(home)?),
         Project::Discover => json!(projects::discover(home)?),
+        Project::Git { project } => json!(projects::load(home)?.git_overview(project.as_deref())),
         Project::Skills {
             project, revision, ..
         } => json!(match revision {

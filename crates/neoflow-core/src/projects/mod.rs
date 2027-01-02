@@ -2,7 +2,9 @@
 mod builtin;
 mod devices;
 mod discovery;
+mod git;
 pub use discovery::{Discovery, discover};
+pub use git::{GitFile, GitRow, GitStatus};
 mod skills;
 pub use skills::{SkillReport, SkillStatus, check_skills, fill_skills};
 mod store;
@@ -223,8 +225,7 @@ impl Resource {
 }
 
 impl Project {
-    /// 仅展示登记目录自身的本地提交，不推算工作流进度。
-    pub fn latest_commit(&self) -> Result<Option<String>> {
+    fn local_git(&self) -> Result<Option<std::process::Command>> {
         if !registry::checked_child(&self.path)?.is_some_and(|m| m.is_dir()) {
             return Err(invalid(&self.path, "项目目录不可用"));
         }
@@ -247,8 +248,7 @@ impl Project {
                 git.env_remove(key);
             }
         }
-        let result = git
-            .arg("-C")
+        git.arg("-C")
             .arg(&self.path)
             .env("GIT_TERMINAL_PROMPT", "0")
             .args([
@@ -260,6 +260,17 @@ impl Project {
                 "core.fsmonitor=false",
                 "-c",
                 "core.hooksPath=/dev/null",
+            ]);
+        Ok(Some(git))
+    }
+
+    /// 仅展示登记目录自身的本地提交，不推算工作流进度。
+    pub fn latest_commit(&self) -> Result<Option<String>> {
+        let Some(mut git) = self.local_git()? else {
+            return Ok(None);
+        };
+        let result = git
+            .args([
                 "log",
                 "-1",
                 "--no-show-signature",
