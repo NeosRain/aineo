@@ -14,6 +14,7 @@ use neoflow_core::{
     registry::{self, RegisterOptions},
     self_update, settings, toggle, updates,
 };
+use projects::experience;
 use std::sync::Mutex;
 use std::{env, path::PathBuf};
 use tauri::{Emitter, Manager, State};
@@ -145,6 +146,63 @@ async fn project_skills(
     .await
 }
 
+#[tauri::command]
+async fn experience_search(
+    home: State<'_, Home>,
+    query: String,
+) -> Result<Vec<experience::Item>, String> {
+    blocking(home, move |h| {
+        experience::search(h, &query).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn experience_save(
+    home: State<'_, Home>,
+    draft: experience::Draft,
+    pictures: Vec<String>,
+) -> Result<experience::Item, String> {
+    blocking(home, move |h| {
+        experience::save(h, draft, pictures).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn experience_detail(home: State<'_, Home>, id: String) -> Result<serde_json::Value, String> {
+    blocking(home, move |h| {
+        let item = experience::get(h, &id).map_err(|e| e.to_string())?;
+        let (pictures, image_error) = match experience::images(h, &id) {
+            Ok(p) => (p, None),
+            Err(e) => (vec![], Some(e.to_string())),
+        };
+        let trace = experience::trace(h, &id).unwrap_or_else(|e| format!("提交查询失败：{e}"));
+        Ok(serde_json::json!({
+            "item": item, "pictures": pictures, "imageError": image_error, "trace": trace
+        }))
+    })
+    .await
+}
+#[tauri::command]
+async fn experience_approve(
+    home: State<'_, Home>,
+    id: String,
+    approved: bool,
+) -> Result<experience::Item, String> {
+    blocking(home, move |h| {
+        experience::approve(h, &id, approved).map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+async fn experience_record(
+    home: State<'_, Home>,
+    event: experience::Reuse,
+) -> Result<experience::Item, String> {
+    blocking(home, move |h| {
+        experience::record(h, event).map_err(|e| e.to_string())
+    })
+    .await
+}
 #[tauri::command]
 async fn discover_tools(home: State<'_, Home>) -> Result<projects::Discovery, String> {
     blocking(home, |h| projects::discover(h).map_err(|e| e.to_string())).await
@@ -985,6 +1043,11 @@ pub fn main() {
             android_input,
             project_skills,
             discover_tools,
+            experience_search,
+            experience_detail,
+            experience_save,
+            experience_approve,
+            experience_record,
             project_board,
             project_git,
             project_commits,

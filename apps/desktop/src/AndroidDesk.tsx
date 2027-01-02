@@ -8,6 +8,7 @@ import type { Board } from "./model/projects";
 import { AndroidSend } from "./AndroidSend";
 import { annotatedText, changeProject, regionBounds } from "./model/android";
 import { AndroidCompare } from "./AndroidCompare";
+import { ExperienceEditor } from "./Experience";
 import { aligned, copyFrame, sameTarget } from "./model/androidCompare";
 import "./android.css";
 
@@ -37,11 +38,14 @@ export function AndroidDesk({ focus, notify }: Props) {
     projectId: string;
     connection: string;
     base: HTMLCanvasElement;
+    notes: string;
   }>();
+  const [captureDraft, setCaptureDraft] = useState<{ pictures: string[]; notes: string }>();
   const [after, setAfter] = useState<HTMLCanvasElement>();
   const before = baseline && sameTarget(baseline, project, selected) ? baseline.base : undefined;
   const comparing = !!before && !!after;
   function clearBaseline() {
+    setCaptureDraft(undefined);
     setBaseline(undefined);
     setAfter(undefined);
   }
@@ -336,7 +340,12 @@ export function AndroidDesk({ focus, notify }: Props) {
   function pin() {
     if (!device || !canvas.current || drag.current) return;
     if (shot ? !sameTarget(shot, project, selected) : disabled) return;
-    setBaseline({ projectId: project, connection: selected, base: shot?.base ?? copyFrame(canvas.current) });
+    setBaseline({
+      projectId: project,
+      connection: selected,
+      base: shot?.base ?? copyFrame(canvas.current),
+      notes: shot ? annotatedText(shot.note, shot.marks) : "",
+    });
     notify("已固定改前画面，修改后点「对比当前」");
   }
   function compare() {
@@ -350,6 +359,17 @@ export function AndroidDesk({ focus, notify }: Props) {
   }
   return (
     <div className="ph ph-stack ad">
+      {captureDraft && board && before && after && <ExperienceEditor
+        project={project}
+        projects={projects.filter((p) => p.id === project)}
+        notes={captureDraft.notes}
+        pictures={captureDraft.pictures}
+        close={() => setCaptureDraft(undefined)}
+        saved={() => {
+          setCaptureDraft(undefined);
+          notify("已收录到元工具中心 · 功能经验库");
+        }}
+      />}
       <div className="ph-row">
         <h1>安卓工作台</h1>
         <select
@@ -524,9 +544,18 @@ export function AndroidDesk({ focus, notify }: Props) {
               <button className="primary" onClick={() => setAfter(undefined)}>
                 返回投屏
               </button>
+              {project && (
+                <button onClick={() => setCaptureDraft({
+                  notes: [device?.model, before.width + " × " + before.height, baseline?.notes]
+                    .filter(Boolean).join("\n"),
+                  pictures: [before, after].map((frame) => frame.toDataURL("image/png").split(",")[1]),
+                })}>
+                  保存为可复用功能
+                </button>
+              )}
               <button
                 onClick={() => {
-                  setBaseline({ projectId: project, connection: selected, base: after });
+                  setBaseline({ projectId: project, connection: selected, base: after, notes: "" });
                   setAfter(undefined);
                 }}
               >

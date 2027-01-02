@@ -29,6 +29,7 @@ import { useTools } from "./useTools";
 import { SkillCheck } from "./SkillCheck";
 import { ProjectGit } from "./ProjectGit";
 import { ProjectStart } from "./ProjectStart";
+import { ExperienceLibrary } from "./Experience";
 import "./projects.css";
 
 type Page = "home" | "projects" | "resources";
@@ -123,6 +124,8 @@ export function ProjectHub(props: Props) {
         <HomePage hub={hub} />
       ) : props.page === "projects" ? (
         <Projects hub={hub} />
+      ) : props.focus.startsWith("experience:") ? (
+        <ExperienceLibrary key={props.focus} hub={hub} />
       ) : (
         <Resources hub={hub} />
       )}
@@ -693,6 +696,7 @@ function ProjectDetail({
       <section className="ph-box ph-stack">
         <div className="ph-row">
           <h2>共用资源</h2>
+          <button onClick={() => navigate("resources", "experience:" + p.id)}>功能经验</button>
           <button className="ph-link" onClick={() => navigate("resources")}>
             元工具中心
           </button>
@@ -907,6 +911,7 @@ function Resources({ hub }: { hub: Hub }) {
     <>
       <div className="ph-row">
         <h1>元工具中心</h1>
+        <button onClick={() => navigate("resources", "experience:")}>功能经验库</button>
         {r ? (
           <button onClick={() => setSelected("")}>全部资源</button>
         ) : (

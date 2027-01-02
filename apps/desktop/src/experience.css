@@ -1,0 +1,113 @@
+.ex-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+.ex-layout .ph-pick {
+  max-height: 65vh;
+  overflow: auto;
+  padding: 2px;
+}
+.ex-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+dialog.ex-edit {
+  width: min(680px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  color: var(--fg);
+  text-align: left;
+}
+.ex-edit label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.ex-edit textarea {
+  resize: vertical;
+  background: var(--input);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  font: inherit;
+  padding: 8px;
+}
+.ex-tag {
+  border-radius: 30px;
+  color: var(--acc);
+  background: var(--acc-soft);
+  font-size: 12px;
+  padding: 4px 12px;
+}
+.ex-source {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  background: var(--hover);
+  border-radius: 8px;
+}
+.ex-source code,
+.ex-detail pre,
+.ex-text,
+.ex-detail dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ex-source code,
+.ex-detail pre {
+  font-size: 12px;
+}
+.ex-detail pre {
+  max-height: 190px;
+  overflow: auto;
+}
+.ex-detail dl {
+  display: block;
+  margin: 0;
+}
+.ex-detail dt,
+.ex-detail dd {
+  text-align: left;
+  padding: 0;
+  margin: 0;
+}
+.ex-detail dl div {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 80px minmax(0, 1fr);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ex-detail dl div:last-child {
+  border-bottom: none;
+}
+.ex-source small,
+.ex-detail h2 {
+  overflow-wrap: anywhere;
+}
+.ex-detail dt,
+.ex-detail summary {
+  color: var(--fg2);
+}
+.ex-detail summary {
+  cursor: pointer;
+}
+.ex-image {
+  margin-top: 6px;
+  max-height: 300px;
+  width: 100%;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+@media (max-width: 850px) {
+  .ex-layout {
+    grid-template-columns: 1fr;
+  }
+  .ex-layout .ph-pick {
+    max-height: 195px;
+  }
+}

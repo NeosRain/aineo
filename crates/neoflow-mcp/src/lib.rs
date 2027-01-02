@@ -2,6 +2,7 @@
 
 pub mod mailbox;
 use neoflow_core::install::{self, InstallOptions, UpdateOutcome};
+use neoflow_core::projects::experience;
 use neoflow_core::{
     action, activity, api, backup, catalog, guide,
     home::Home,
@@ -24,7 +25,7 @@ use std::time::SystemTime;
 pub async fn serve(home: Home) -> Result<(), Box<dyn std::error::Error>> {
     let server = Server {
         home,
-        tool_router: Server::tool_router(),
+        tool_router: Server::tool_router() + Server::project_router(),
     };
     let service = server
         .serve(transport::stdio())
@@ -281,6 +282,11 @@ struct AppConnection {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ExperienceQuery {
+    query: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DeviceRequest {
     project: String,
     resource: String,
@@ -292,8 +298,62 @@ struct DeviceReturn {
     owner: String,
 }
 
-#[tool_router]
+#[tool_router(router = project_router)]
 impl Server {
+    #[tool(
+        description = "按效果描述查找跨项目功能经验，最多三项。用 get_experience 检查原件、适用性和验证依据。",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_experience(
+        &self,
+        Parameters(args): Parameters<ExperienceQuery>,
+    ) -> Result<String, String> {
+        self.read(move |h| {
+            Ok(json!(
+                experience::search(h, &args.query)?
+                    .into_iter()
+                    .take(3)
+                    .map(|item| json!({
+                        "id": item.id, "project": item.draft.project, "name": item.name,
+                        "title": item.draft.title, "summary": item.draft.summary,
+                        "exclude": item.draft.exclude, "approved": item.approved
+                    }))
+                    .collect::<Vec<_>>()
+            ))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "查询单条功能经验、原件状态、版本和复用结果。",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_experience(&self, Parameters(args): Parameters<AppId>) -> Result<String, String> {
+        self.read(move |h| Ok(json!(experience::get(h, &args.id)?)))
+            .await
+    }
+
+    #[tool(description = "将可复用实现和有证据的工具、验证信息保存为本机草稿。source 为相对路径。")]
+    async fn save_experience(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(mut args): Parameters<experience::Draft>,
+    ) -> Result<String, String> {
+        args.agent = Self::actor(&peer);
+        self.change(peer, move |h| Ok(json!(experience::save(h, args, vec![])?)))
+            .await
+    }
+
+    #[tool(description = "为目标项目记录实际采用结果或放弃复用的理由。")]
+    async fn record_reuse(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<experience::Reuse>,
+    ) -> Result<String, String> {
+        self.change(peer, move |h| Ok(json!(experience::record(h, args)?)))
+            .await
+    }
+
     #[tool(
         description = "查询本机项目、已关联资源和设备队列。Skill 路径为本机引用。",
         annotations(read_only_hint = true)
@@ -336,7 +396,10 @@ impl Server {
         })
         .await
     }
+}
 
+#[tool_router]
+impl Server {
     #[tool(
         description = "检查 GitHub Release 软件和 NeoFlow 的更新，只列出版本变化，不安装",
         annotations(read_only_hint = true)

@@ -17,7 +17,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: "starter",
         name: "项目开工 · 复用与验收",
-        guide: "先核对项目目标和当前步骤，列出本次可复用的 Skill、组件、工具链与共享设备。读取已有配置并验证可用性，优先使用已登记的环境。需要模拟器时先查队列，在获得使用权后连接已有实例。按最小可交付范围实现，记录验证命令、实际结果、阻塞和下一步，交接前归还已借设备。",
+        guide: "先核对项目目标和当前步骤，调用 search_experience 或 neoflow project experience search 按效果检索，核对来源、版本、排除条件和实际验证。列出可复用的 Skill、组件、工具链与共享设备。使用已登记环境，先查队列再连接已有模拟器。按最小可交付范围实现，记录验证命令、结果、阻塞和下一步。复用后调用 record_reuse，新的经验用 save_experience 提交草稿，区分已用与推测。交接前归还设备。",
         source: "https://github.com/android/skills/blob/main/testing/testing-setup/SKILL.md",
     },
     Skill {
