@@ -1,5 +1,8 @@
 //! 开发项目、流程模板和资源引用。项目 ID 与软件 ID 分开，所有入口共享同一个根目录。
+mod builtin;
 mod devices;
+mod discovery;
+pub use discovery::{Discovery, discover};
 mod store;
 pub use devices::{Lease, Ticket, borrow, release};
 pub use store::load;
@@ -198,6 +201,7 @@ impl Resource {
                 Ok(target)
             }
             Kind::Device => Ok(target),
+            Kind::Skill if builtin::find(&target).is_some() => Ok(target),
             _ => {
                 let mut path = canonical(Path::new(&target))?;
                 if kind == Kind::Skill {
@@ -358,6 +362,11 @@ impl Board {
                 "- {} {:?} {} · {}\n",
                 r.id, r.kind, r.name, r.target
             ));
+            if r.kind == Kind::Skill
+                && let Some(skill) = builtin::find(&r.target)
+            {
+                text.push_str(&format!("  {}\n", skill.guide));
+            }
             if r.kind == Kind::Device {
                 text.push_str(&format!("先执行 neoflow project borrow {id} {} SESSION，SESSION 用当前会话唯一标识替换。只有 position 为 0 才能独占使用。优先复用已有设备，完成并清理本项目测试数据后执行 neoflow project release TICKET SESSION。\n",r.id));
             }
@@ -651,6 +660,14 @@ impl Board {
 
 pub fn edit(home: &Home, revision: Option<u64>, change: Edit) -> Result<Board> {
     let mut store = store::Store::open(home, revision)?;
+    match &change {
+        Edit::Create { resources, .. }
+        | Edit::Template { resources, .. }
+        | Edit::Update { resources, .. } => {
+            discovery::bind(&store.home, &mut store.board, resources)?
+        }
+        _ => (),
+    }
     let dir = store.board.apply(&store.home, change)?;
     store.commit(dir.as_deref())?;
     Ok(store.board)

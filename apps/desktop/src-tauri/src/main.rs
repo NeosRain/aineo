@@ -130,6 +130,11 @@ async fn android_input(
 }
 
 #[tauri::command]
+async fn discover_tools(home: State<'_, Home>) -> Result<projects::Discovery, String> {
+    blocking(home, |h| projects::discover(h).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
 async fn project_board(home: State<'_, Home>) -> Result<projects::Board, String> {
     blocking(home, |h| projects::load(h).map_err(|e| e.to_string())).await
 }
@@ -949,6 +954,7 @@ pub fn main() {
             android_agent,
             android_frame,
             android_input,
+            discover_tools,
             project_board,
             project_commits,
             edit_projects,

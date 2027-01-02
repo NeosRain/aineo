@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { kinds, type Idea, type Kind, type Project, type Template } from "./model/projects";
+import { useTools } from "./useTools";
+import { recommend } from "./model/tools";
 import type { Hub } from "./ProjectHub";
 
 function LocalPath({ value, label, change }: { value: string; label: string; change: (s: string) => void }) {
@@ -145,6 +147,18 @@ const android: Template = {
   resources: [],
 };
 
+const adaptive: Template = {
+  name: "多端适配",
+  steps: [
+    "列出目标平台和窗口尺寸",
+    "定义断点与各端主操作",
+    "实现布局与状态恢复",
+    "验证触控、键鼠和大字体",
+    "截图对比并记录差异",
+  ],
+  resources: [],
+};
+
 export function ProjectForm({
   hub,
   project,
@@ -170,9 +184,42 @@ export function ProjectForm({
   const [acceptance, setAcceptance] = useState(project?.acceptance ?? "");
   const [template, setTemplate] = useState("");
   const [steps, setSteps] = useState(project?.steps ?? standard.steps);
-  const [resources, setResources] = useState(project?.resources ?? (seed ? [seed] : []));
+  const { tools, loading, warnings } = useTools(board);
+  const [manual, setManual] = useState(project?.resources ?? (seed ? [seed] : []));
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [automatic, setAutomatic] = useState(true);
+  const [flow, setFlow] = useState("");
+  const creating = !existing && !project;
+  const auto =
+    creating && automatic
+      ? recommend(tools, [name, goal, flow].join(" "), manual).filter((id) => !excluded.includes(id))
+      : [];
+  const resources = [...manual, ...auto];
+  const picked = tools.filter((t) => resources.includes(t.id));
+  const visible = tools.filter((t) => resources.includes(t.id) || excluded.includes(t.id));
+  function choose(id: string, checked: boolean) {
+    setExcluded((prev) => (checked ? prev.filter((v) => v !== id) : [...prev, id]));
+    setManual((prev) => (checked ? [...prev, id] : prev.filter((v) => v !== id)));
+  }
+  function option(t: (typeof tools)[number]) {
+    return (
+      <label className="ph-check" key={t.id} title={t.target}>
+        <input
+          type="checkbox"
+          checked={resources.includes(t.id)}
+          onChange={(e) => choose(t.id, e.target.checked)}
+        />
+        {t.name}{" "}
+        <small>
+          {auto.includes(t.id) ? "自动 · " : ""}
+          {kinds[t.kind]}
+        </small>
+      </label>
+    );
+  }
   const completed = project?.completed ?? 0;
-  const templates = [standard, android, ...board.templates];
+  const builtins = [standard, android, adaptive];
+  const templates = [...builtins, ...board.templates];
   const plan = { resources, steps: steps.map((s) => s.trim()) };
   function reorder(i: number, direction: number) {
     const next = [...steps];
@@ -243,7 +290,7 @@ export function ProjectForm({
           {existing ? (
             <LocalPath value={path} label="原项目目录" change={setPath} />
           ) : (
-            <small>在 NeoFlow 根目录的 projects 下创建文件夹，写入 AGENTS.md 和 CLAUDE.md 开工指引。</small>
+            <small>在 NeoFlow 的 projects 下建目录，自动生成 Codex 和 Claude 开工指引与所选 Skill 入口。</small>
           )}
         </>
       )}
@@ -305,7 +352,8 @@ export function ProjectForm({
             onChange={(e) => {
               const t = templates[Number(e.target.value)];
               setSteps(t.steps);
-              setResources([...new Set([...t.resources, ...(seed ? [seed] : [])])]);
+              setFlow(t.name);
+              setManual([...new Set([...t.resources, ...(seed ? [seed] : [])])]);
             }}
           >
             <option value="" disabled>
@@ -313,7 +361,7 @@ export function ProjectForm({
             </option>
             {templates.map((t, i) => (
               <option value={i} key={i}>
-                {i < 2 ? "内置 · " : ""}
+                {i < builtins.length ? "内置 · " : ""}
                 {t.name}
               </option>
             ))}
@@ -321,22 +369,44 @@ export function ProjectForm({
         </label>
       )}
       <section className="ph-stack">
-        <strong>关联资源</strong>
-        {!board.resources.length && <small>先建项目，稍后可在资源库登记 Skill、组件、软件或设备。</small>}
         <div className="ph-row">
-          {board.resources.map((r) => (
-            <label className="ph-check" key={r.id} title={r.target}>
-              <input
-                type="checkbox"
-                checked={resources.includes(r.id)}
-                onChange={(e) =>
-                  setResources(e.target.checked ? [...resources, r.id] : resources.filter((id) => id !== r.id))
-                }
-              />
-              {r.name} <small>{kinds[r.kind]}</small>
+          {creating ? (
+            <label className="ph-check">
+              <input type="checkbox" checked={automatic} onChange={(e) => setAutomatic(e.target.checked)} />
+              <strong>自动复用</strong>
             </label>
-          ))}
+          ) : (
+            <strong>关联元工具</strong>
+          )}
+          <small>
+            {loading
+              ? "正在发现本机工具…"
+              : creating
+                ? "将注入 " +
+                  picked.filter((t) => t.kind === "skill").length +
+                  " 个 Skill · 共 " +
+                  picked.length +
+                  " 项"
+                : "共 " + picked.length + " 项"}
+          </small>
         </div>
+        {warnings.length > 0 && <small>部分工具未能扫描，详情请查看元工具中心。</small>}
+        {creating && <small>按项目名、目标和流程匹配，取消勾选即可排除。模拟器需借用后连接。</small>}
+        <div className="ph-tool-options">{visible.map(option)}</div>
+        <details>
+          <summary>选择更多元工具 · {tools.length - visible.length}</summary>
+          {Object.entries(kinds).map(([kind, title]) => {
+            const available = tools.filter((t) => t.kind === kind && !visible.includes(t));
+            return (
+              available.length > 0 && (
+                <div key={kind}>
+                  <h3>{title}</h3>
+                  <div className="ph-tool-options">{available.map(option)}</div>
+                </div>
+              )
+            );
+          })}
+        </details>
       </section>
       <details>
         <summary>调整工作流 · {steps.length} 步</summary>
@@ -382,13 +452,13 @@ export function ProjectForm({
             placeholder="模板名称"
             onChange={(e) => setTemplate(e.target.value)}
           />
-          <button type="button" onClick={saveTemplate} disabled={hub.saving || !template.trim()}>
+          <button type="button" onClick={saveTemplate} disabled={loading || hub.saving || !template.trim()}>
             另存模板
           </button>
         </div>
       </details>
       <div className="ph-row">
-        <button className="primary" disabled={hub.saving}>
+        <button className="primary" disabled={loading || hub.saving}>
           {project ? "保存修改" : existing ? "登记项目" : "创建项目"}
         </button>
         {!project && <small>新项目先进入「以后再做」。</small>}

@@ -16,6 +16,157 @@ fn create(name: &str, resources: Value) -> Value {
     json!({"action":"create","name":name,"goal":"收到通知","steps":["构建","验收"],"resources":resources})
 }
 
+fn isolated(name: &str) -> bool {
+    if std::env::var_os("NEOFLOW_TOOL_TEST").is_some() {
+        return false;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    for key in [
+        "USERPROFILE",
+        "HOME",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "ANDROID_AVD_HOME",
+        "ANDROID_USER_HOME",
+        "PATH",
+    ] {
+        cmd.env(key, dir.path());
+    }
+    let result = cmd
+        .env("NEOFLOW_TOOL_TEST", "1")
+        .args(["--exact", name])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    true
+}
+
+#[test]
+fn 自动发现的技能只登记一次且新项目注入双入口() {
+    // 场景：两个项目选同一发现项，保留一个原件，旧目录只登记
+    if isolated("自动发现的技能只登记一次且新项目注入双入口") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    let folder = tmp.path().join("skills/android-ui");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("SKILL.md"), "共享正文").unwrap();
+    fs::create_dir(tmp.path().join("skills/empty")).unwrap();
+    let found = projects::discover(&h).unwrap();
+    let skills: Vec<_> = found
+        .resources
+        .iter()
+        .filter(|r| r.name == "android-ui")
+        .collect();
+    assert_eq!(skills.len(), 1);
+    let id = &skills[0].id;
+    assert!(!tmp.path().join("projects.json").exists());
+    change(&h, create("甲", json!([id]))).unwrap();
+    let b = change(&h, create("乙", json!([id]))).unwrap();
+    assert_eq!(b.resources.len(), 1);
+    for dir in [".agents", ".claude"] {
+        let file = b.projects[0]
+            .path
+            .join(dir)
+            .join(format!("skills/neoflow-{id}/SKILL.md"));
+        let body = fs::read_to_string(file).unwrap();
+        assert!(body.contains("android-ui") && body.contains("neoflow project brief p2"));
+        assert!(!body.contains("共享正文") && !body.contains(&*tmp.path().to_string_lossy()));
+    }
+    let old = tmp.path().join("existing");
+    fs::create_dir(&old).unwrap();
+    let mut import = create("旧项目", json!([id]));
+    import["path"] = json!(old);
+    change(&h, import).unwrap();
+    assert_eq!(fs::read_dir(old).unwrap().count(), 0);
+}
+
+#[test]
+fn 发现后原件被移走时拒绝建项() {
+    // 场景：已预览的技能失效时，禁止留下目录和登记
+    if isolated("发现后原件被移走时拒绝建项") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    let folder = tmp.path().join("skills/transient");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("SKILL.md");
+    fs::write(&file, "正文").unwrap();
+    let found = projects::discover(&h).unwrap();
+    let r = found
+        .resources
+        .iter()
+        .find(|r| r.name == "transient")
+        .unwrap();
+    fs::remove_file(file).unwrap();
+    assert!(change(&h, create("甲", json!([r.id]))).is_err());
+    assert!(projects::load(&h).unwrap().resources.is_empty());
+    assert!(!tmp.path().join("projects/甲").exists());
+}
+
+#[test]
+fn 内置适配技能按需注入可离线使用() {
+    // 场景：只选择平板技能时，两端均获得对应的离线内容
+    if isolated("内置适配技能按需注入可离线使用") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    let board = change(&h, create("平板", json!(["builtin-tablet"]))).unwrap();
+    assert_eq!(board.resources.len(), 1);
+    for provider in [".agents", ".claude"] {
+        let content = fs::read_to_string(
+            board.projects[0]
+                .path
+                .join(provider)
+                .join("skills/neoflow-builtin-tablet/SKILL.md"),
+        )
+        .unwrap();
+        assert!(content.contains("双栏") && content.contains("选中项"));
+    }
+}
+#[test]
+fn 发现共享组件和已有模拟器并去重() {
+    // 场景：本地共享组件和 AVD 的候选在登记后消失，继续用原来的资源
+    if isolated("发现共享组件和已有模拟器并去重") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    fs::create_dir_all(tmp.path().join("components/glass")).unwrap();
+    fs::create_dir_all(tmp.path().join("android-avd")).unwrap();
+    fs::write(
+        tmp.path().join("android-avd/Pixel_35.ini"),
+        "target=android-35",
+    )
+    .unwrap();
+    let found = projects::discover(&h).unwrap();
+    let ids: Vec<_> = found
+        .resources
+        .iter()
+        .filter(|r| r.name == "glass" || r.target == "Pixel_35")
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    change(&h, create("甲", json!(ids))).unwrap();
+    assert!(
+        !projects::discover(&h)
+            .unwrap()
+            .resources
+            .iter()
+            .any(|r| ids.contains(&r.id))
+    );
+}
+
 #[test]
 fn 新项目复用同一技能和步骤() {
     // 场景：两次建项引用同一个本地 Skill，工作流和指引可从磁盘重读。

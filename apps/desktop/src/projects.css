@@ -8,6 +8,12 @@
 .ph { max-width:1150px; margin:auto; padding:3px 2px 24px; font-size:14px; overflow-wrap:anywhere; }
 .ph * { min-width:0; }
 .ph-stack { display:flex; flex-direction:column; gap:15px; }
+.ph-tools,.ph-tool-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr)); gap:10px; }
+.ph-tools .ph-grow small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ph-tool-options { grid-template-columns:repeat(auto-fill,minmax(min(100%,265px),1fr)); }
+.ph-tool-options .ph-check { background:var(--surface); padding:8px; border-radius:8px; cursor:pointer; }
+.ph-tool-options .ph-check:has(:checked) { background:var(--acc-soft); }
+.ph-tool-options small { margin-left:auto; flex-shrink:0; }
 .ph-row { display:flex; flex-wrap:wrap; align-items:center; gap:9px; }
 .ph-row > :is(h1,h2):first-child { margin-right:auto; }
 .ph .ph-end { margin-left:auto; }
