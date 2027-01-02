@@ -1,6 +1,6 @@
 // 界面文字集中在这里；以后加英文只需补一份字典。
 const zhCN = {
-  home:"首页", projects:"我的项目", resources:"元工具中心", android:"安卓工作台",
+  home:"首页", projects:"我的项目", experience:"功能经验库", resources:"元工具中心", android:"安卓工作台",
   messages:"消息中心", messageRefresh:"刷新", bridgeOn:"QQ 桥在线", bridgeOff:"QQ 桥离线",
   bridgeUnknown:"QQ 桥状态未知", messageReadError:"当前显示上次读取的记录。刷新成功后可继续发送。",
   messageHeld:"待核对", messageHeldHint:"请在 CC Desk 原会话核对答复是否送达。系统不会自动重发。",

@@ -174,18 +174,107 @@ export function ExperienceEditor({
   );
 }
 
+export function relatedVersions<T extends Pick<Item, "id" | "project" | "source">>(item: T, catalog: T[]) {
+  return catalog.filter(
+    (candidate) =>
+      item.source &&
+      candidate.id !== item.id &&
+      candidate.project === item.project &&
+      candidate.source === item.source,
+  );
+}
+
+function VersionComparison({
+  item,
+  others,
+  open,
+}: {
+  item: Item;
+  others: Item[];
+  open: (id: string) => void;
+}) {
+  const [choice, choose] = useState("");
+  const other = others.find((row) => row.id === choice) ?? others[0];
+  if (!other) return null;
+  return (
+    <details className="ex-compare">
+      <summary>对照同一源码的其他记录 · {others.length} 条</summary>
+      {others.length > 1 && (
+        <select aria-label="选择对照记录" value={other.id} onChange={(event) => choose(event.target.value)}>
+          {others.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.agent || "未标注"} · {row.title} · {new Date(row.created).toLocaleString()}
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="ex-columns">
+        {[item, other].map((row) => (
+          <article key={row.id}>
+            <small>
+              {row.agent || "未标注 Agent"} · {row.approved ? "已认可" : "草稿"}
+            </small>
+            <strong>{row.title}</strong>
+            <small>
+              {new Date(row.created).toLocaleString()} · {row.symbol}
+            </small>
+            <p>{row.summary}</p>
+            <b>设计取舍</b>
+            <p>{row.notes || "未记录"}</p>
+            <b>验证</b>
+            <p>{row.verification || "未记录"}</p>
+          </article>
+        ))}
+      </div>
+      <div className="ph-row">
+        <small className="ph-grow">
+          {item.version.digest === other.version.digest ? "采集时文件内容一致" : "采集时文件内容不同"}
+        </small>
+        <button onClick={() => open(other.id)}>查看对照记录</button>
+      </div>
+    </details>
+  );
+}
+
 function Evidence({
   detail,
   projects,
+  catalog,
+  open,
+  notify,
+  target,
+  setTarget,
   changed,
   edit,
 }: {
   detail: Detail;
   projects: Project[];
+  catalog: Item[];
+  open: (id: string) => void;
+  notify: (message: string) => void;
+  target: string;
+  setTarget: (id: string) => void;
   changed: (v: Item) => void;
   edit: () => void;
 }) {
   const { item, pictures, trace, imageError } = detail;
+  const destination = projects.find((p) => p.id === target);
+  async function copyTask() {
+    if (!destination) return;
+    const task = [
+      "目标项目「" + destination.name + "」(" + destination.id + ")，先确认工作目录与项目规则。",
+      "评估复用「" + item.title + "」，来源 " + item.name + "。经验编号 " + item.id + "。",
+      "用 get_experience 或 neoflow project experience get " + item.id + " 读取最新详情。",
+      "核对源码、适用条件、验证证据与目标差异，给出适配方案。仅做评估，等待确认后再改动。",
+      "实际采用或放弃后，用 record_reuse 为 " + destination.id + " 记录结论和理由。",
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(task);
+      notify("已复制，可粘贴到 " + destination.name + " 的 Agent 会话");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function write(command: string, args: Record<string, unknown>) {
@@ -233,6 +322,28 @@ function Evidence({
         {item.name} · {new Date(item.created).toLocaleString()} · {item.id}
       </small>
       <div className="ex-text">{item.summary}</div>
+      <div className="ex-journey">
+        <div>
+          <small>来源 · {item.agent || "未标注 Agent"}</small>
+          <strong>{item.name}</strong>
+        </div>
+        <span aria-hidden="true">→</span>
+        <label>
+          <small>目标项目</small>
+          <select aria-label="交接目标项目" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">选择项目</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="primary" disabled={!destination} onClick={copyTask}>
+          复制给 Agent
+        </button>
+      </div>
+      <VersionComparison item={item} others={relatedVersions(item, catalog)} open={open} />
       <div className="ph-row">
         <button
           disabled={busy}
@@ -303,7 +414,13 @@ function Evidence({
       ))}
       <form className="ph-stack" onSubmit={reuse}>
         <div className="ph-row">
-          <select name="project" required aria-label="复用项目" defaultValue="">
+          <select
+            name="project"
+            required
+            aria-label="复用项目"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+          >
             <option value="">目标项目</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -328,7 +445,9 @@ function Evidence({
 
 export function ExperienceLibrary({ hub }: { hub: Hub }) {
   const { board, focus, navigate, notify } = hub;
-  const [project, setProject] = useState(focus.split(":")[1] || "");
+  const [project, setProject] = useState(focus);
+  const [target, setTarget] = useState(focus);
+  const [catalog, setCatalog] = useState<Item[]>([]);
   const [query, setQuery] = useState("");
   const [selected, select] = useState("");
   const [editing, edit] = useState<"new" | "copy">();
@@ -339,7 +458,22 @@ export function ExperienceLibrary({ hub }: { hub: Hub }) {
   const projects = board.projects.filter((p) => p.stage !== "archived");
   useEffect(() => {
     let active = true;
+    invoke<Item[]>("experience_search", { query: "" }).then(
+      (library) => {
+        if (active) setCatalog(library);
+      },
+      (e) => {
+        if (active) setError(String(e));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [revision]);
+  useEffect(() => {
+    let active = true;
     setError("");
+    if (!query.trim()) return;
     const timer = setTimeout(() => {
       invoke<Item[]>("experience_search", { query }).then(
         (rows) => {
@@ -355,7 +489,7 @@ export function ExperienceLibrary({ hub }: { hub: Hub }) {
       clearTimeout(timer);
     };
   }, [query, revision]);
-  const rows = items?.filter(
+  const rows = (query.trim() ? items : catalog)?.filter(
     (i) => !project || i.project === project || i.reuse.some((r) => r.project === project),
   );
   const id = rows?.find((i) => i.id === selected)?.id || rows?.[0]?.id;
@@ -378,10 +512,13 @@ export function ExperienceLibrary({ hub }: { hub: Hub }) {
   return (
     <>
       <div className="ph-row">
+        <div className="ph-grow">
+          <h1>功能经验库</h1>
+          <small>按效果查找实现，对照不同 Agent 的记录，再交给目标项目。</small>
+        </div>
         <button className="ph-link" onClick={() => navigate("resources")}>
-          ‹ 元工具中心
+          元工具中心
         </button>
-        <h1 className="ph-grow">功能经验库</h1>
         <button onClick={() => reload((v) => v + 1)}>刷新</button>
         <button className="primary" disabled={!projects.length} onClick={() => edit("new")}>
           ＋ 收录功能
@@ -435,6 +572,9 @@ export function ExperienceLibrary({ hub }: { hub: Hub }) {
               >
                 <strong>{i.title}</strong>
                 <small>
+                  {i.agent || "未标注 Agent"} · {i.symbol || "待定位"}
+                </small>
+                <small>
                   {i.name} · {i.approved ? "已认可" : "草稿"} · {i.reuse.length} 条反馈
                 </small>
               </button>
@@ -445,9 +585,20 @@ export function ExperienceLibrary({ hub }: { hub: Hub }) {
               key={id}
               detail={detail}
               projects={projects}
+              catalog={catalog}
+              notify={notify}
+              target={target}
+              setTarget={setTarget}
+              open={(nextId) => {
+                setQuery("");
+                setProject("");
+                select(nextId);
+                reload((v) => v + 1);
+              }}
               edit={() => edit("copy")}
               changed={(item) => {
                 setDetail({ ...detail, item });
+                setCatalog((old) => old.map((i) => (i.id === item.id ? item : i)));
                 setItems((old) => old?.map((i) => (i.id === item.id ? item : i)));
                 notify("已更新功能经验");
               }}
