@@ -99,6 +99,14 @@ test("交接指令区分查进度和执行任务", () => {
   expect(task).not.toContain("待确定本轮目标");
 });
 
+test("任务指令主动检索可复用经验并在收工时留下结果", () => {
+  // 场景：从项目首页复制开发指令，已有项目也能使用跨端经验工具，查进度不触发收录
+  const task = handoff(sample, "增加顶部状态", "nf-3");
+  expect(task).toContain("search_experience");
+  expect(task).toContain("record_reuse");
+  expect(handoff(sample, "", "nf-4")).not.toContain("save_experience");
+});
+
 test("查询进度收到结果后保留真实排期", () => {
   // 场景：AI 查进度结束，首页标出已回报，项目仍按原排期处理（issue #031）
   const report = {

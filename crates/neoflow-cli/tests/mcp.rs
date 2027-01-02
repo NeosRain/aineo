@@ -118,12 +118,16 @@ fn 有中文(value: &Value) -> bool {
 
 #[test]
 fn 列出全部工具() {
-    // 场景：Agent 完成握手，列出全部工具，应有四十个中文描述和对应的操作提示
+    // 场景：Agent 完成握手，列出全部工具，应有四十四个中文描述和对应的操作提示
     let mut client = Client::connect();
     let list = client.request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 40);
+    assert_eq!(tools.len(), 44);
     for name in [
+        "search_experience",
+        "get_experience",
+        "save_experience",
+        "record_reuse",
         "list_projects",
         "borrow_device",
         "release_device",
@@ -173,6 +177,8 @@ fn 列出全部工具() {
             matches!(
                 name,
                 "list_apps"
+                    | "search_experience"
+                    | "get_experience"
                     | "list_projects"
                     | "check_updates"
                     | "list_profiles"
@@ -196,6 +202,35 @@ fn 列出全部工具() {
             assert_eq!(tool["annotations"]["destructiveHint"], true);
         }
     }
+}
+
+#[test]
+fn 两个项目通过代理共享经验并记录采用结果() {
+    // 场景：一端提交草稿，另一端描述效果检索并采用，详情保留来源与结果
+    let mut client = Client::connect();
+    let home = Home::new(client.tmp.path());
+    for name in ["来源", "新项目"] {
+        let create =
+            json!({"action":"create","name":name,"goal":"验证","steps":["验收"],"resources":[]});
+        neoflow_core::projects::edit(&home, None, serde_json::from_value(create).unwrap()).unwrap();
+    }
+    let draft = json!({"project":"p1","title":"状态岛","summary":"持续任务收起，展开控制","keywords":"顶部胶囊 录音时长","history":"Claude · 试验一","tools":"Android"});
+    let saved = client.ok("save_experience", draft.clone());
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(client.ok("save_experience", draft)["id"], id);
+    let matches = client.ok("search_experience", json!({"query":"希望顶部胶囊能点开"}));
+    assert_eq!(matches.as_array().unwrap().len(), 1);
+    assert_eq!(matches[0]["id"], id);
+    assert_eq!(matches[0]["summary"], "持续任务收起，展开控制");
+    assert!(matches[0].get("history").is_none());
+    let result = json!({"id":id,"project":"p2","adopted":true,"note":"平板通过"});
+    client.ok("record_reuse", result.clone());
+    client.ok("record_reuse", result);
+    let detail = client.ok("get_experience", json!({"id":id}));
+    assert_eq!(detail["history"], "Claude · 试验一");
+    assert_eq!(detail["approved"], false);
+    assert_eq!(detail["reuse"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["reuse"][0]["note"], "平板通过");
 }
 
 #[test]

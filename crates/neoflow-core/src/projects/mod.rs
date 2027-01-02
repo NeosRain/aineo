@@ -2,6 +2,7 @@
 mod builtin;
 mod devices;
 mod discovery;
+pub mod experience;
 mod git;
 pub use discovery::{Discovery, discover};
 pub use git::{GitFile, GitRow, GitStatus};
@@ -384,6 +385,7 @@ impl Board {
                 text.push_str(&format!("先执行 neoflow project borrow {id} {} SESSION，SESSION 用当前会话唯一标识替换。只有 position 为 0 才能独占使用。优先复用已有设备，完成并清理本项目测试数据后执行 neoflow project release TICKET SESSION。\n",r.id));
             }
         }
+        text.push_str("开工按功能描述运行 `neoflow project experience search \"需求描述\"`，最多选三项，用 `neoflow project experience get 编号` 核对来源、适用条件和验证证据。收工用 record_reuse 记录结果或 save_experience 提交草稿；CLI 对应 neoflow project experience 的 reuse 和 save。\n");
         Ok(text)
     }
     fn take_idea(&mut self, root: &Path, id: &str) -> Result<Idea> {

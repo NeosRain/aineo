@@ -10,6 +10,30 @@
 
 首页优先列出本轮项目，最多展示六项，其他项目可从「全部项目」进入。打开首页时读取本地 Git 最近一次提交，页面可见时每分钟更新。提交日期和说明仅供查看，步骤由使用者确认。
 
+## 功能经验库
+
+在「元工具中心 → 功能经验库」按效果、符号或相对路径搜索。项目详情的「功能经验」会筛选来源与复用项目。跨项目找实现时切到「全部项目」。首页复制开发任务和 `neoflow project brief p1` 都会提示 Agent 先查经验。
+
+「收录功能」选择来源项目，填写用途和限制。可以先存草稿，补齐源码后另存版本。源码采用仓库相对路径，详情核对文件摘要和本地提交。工作区版本可能包含未提交修改。测试命令与结果写入验证栏，视觉认可在桌面单独操作。安卓工作台选择项目、固定改前画面、对比当前，再点「保存为可复用功能」带入双图和基准批注。
+
+让两个 Agent 使用同一个 NeoFlow 根目录。MCP 的 `search_experience` 返回前三条摘要，`get_experience` 核查原件，`save_experience` 由客户端提交草稿，`record_reuse` 记录目标项目采用情况和理由。只填写实际使用过的 Skill、库与验证结果。历史栏可填会话编号。经验和截图保存在根目录的 experience.json 和 experience-*.png。
+
+以下 PowerShell 示例使用已登记的 p1、p2。先检查检索结果，再按实际情况填写结论。
+
+```powershell
+neoflow project experience save '{"project":"p1","title":"玻璃顶栏","summary":"滚动时透出模糊背景","keywords":"半透明 毛玻璃","exclude":"物理"}'
+$items = neoflow project experience search "毛玻璃" | ConvertFrom-Json
+$id = $items[0].id
+neoflow project experience get $id
+neoflow project experience trace $id
+neoflow project experience reuse $id p2 "当前设备性能不满足要求" --declined
+```
+
+### 外部工具
+
+- Git 追溯按文件查看最近 12 项提交及已有 Entire-Checkpoint 标记。经授权需要查本机历史时，安装 [Agent History](https://github.com/Monishkumarvr/agent-history-mcp) 后显式调用 `neoflow project experience history p1 "顶栏"`。查询结果由调用方阅读，经验库只保存手动填写的线索。
+- [OpenViking](https://docs.openviking.ai/en/getting-started/quickstart) 用于可选对照。先配置服务、模型与 ov 客户端，首次运行按提示设置语言。用 `$dir = neoflow project experience export | ConvertFrom-Json` 生成独立快照，含已认可且原件一致的标题、摘要、检索词、排除词和编号。核对内容和目标服务后用 `ov add-resource $dir --to viking://resources/neoflow --wait` 导入，再用 `neoflow project experience viking "毛玻璃"` 查询。快照和外部索引各自维护，本地变更后需重新核对索引。
+
 ## Git 总览
 
 点「我的项目 → Git」。未归档项目按冲突、未提交、未推送和落后优先排列。点「未提交」筛出待处理的工作区，展开查看文件名与状态。一个文件既暂存又继续修改时计一项。未跟踪目录按一项计，最多展示前 150 项。点项目名进入详情。

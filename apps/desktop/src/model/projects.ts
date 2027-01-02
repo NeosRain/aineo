@@ -55,6 +55,7 @@ export function handoff(p: Project, goal: string, job: string) {
         "。按项目流程推进，验证结果，说明还差什么。"
       : "只读检查项目的最近提交、工作区和已有记录。用三句话告诉我做到哪了、卡在哪、下一步最值得做什么。保留工程原状。",
     "运行 neoflow project brief " + p.id + " 核对最新目标、工作流与资源。优先复用已有 Skill、组件和环境。",
+    goal && "按需求描述用 search_experience 或 neoflow project experience search 查相似功能，核对源码和排除条件。复用后用 record_reuse 留下结果，新经验用 save_experience 保存草稿。",
     goal && "需要设备时按指引排队，取得使用权后再使用，结束后归还。遇到阻塞先报告。",
     p.blocker && "已知阻塞：" + p.blocker,
     "请用本机 PowerShell 向 NeoFlow 上报进度，结束时将第二条的文字换成实际结论和下一步，遇阻把 done 改成 failed。",
