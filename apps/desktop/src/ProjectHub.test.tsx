@@ -1,8 +1,20 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "./App";
+import { relatedVersions } from "./Experience";
 import { Home, type Hub } from "./ProjectHub";
 import { handoff, linkedResources, projectProgress, status, type Project } from "./model/projects";
+
+test("侧栏直达功能经验库并能找到检索遗漏的同源记录", () => {
+  // 场景：只搜到一个版本时，可以对照同项目同文件的其他版本，空路径和其他项目不参与
+  const html = renderToStaticMarkup(<App themeError="" setPrefs={() => {}} />);
+  expect(html).toContain("功能经验库");
+  const first = { id: "a", project: "p1", source: "src/Bar.kt" };
+  const second = { ...first, id: "b" };
+  const other = { ...first, id: "c", project: "p2" };
+  expect(relatedVersions(first, [first, second, other])).toEqual([second]);
+  expect(relatedVersions({ ...first, source: "" }, [{ ...second, source: "" }])).toEqual([]);
+});
 
 test("桌面保留原入口并增加开发中枢", () => {
   // 场景：首次打开时原有六个入口和新增页面都可访问。

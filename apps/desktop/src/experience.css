@@ -4,6 +4,70 @@
   gap: 16px;
   align-items: start;
 }
+.ex-journey {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  background: var(--acc-soft);
+  border-radius: 12px;
+}
+.ex-journey > div,
+.ex-journey label {
+  flex: 1 1 120px;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.ex-journey select,
+.ex-compare select {
+  max-width: 100%;
+}
+.ex-journey span {
+  font-size: 20px;
+  color: var(--acc);
+}
+.ex-compare {
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+}
+.ex-detail .ex-compare summary {
+  color: var(--acc);
+  font-weight: 600;
+}
+.ex-compare > * + * {
+  margin-top: 12px;
+}
+.ex-compare article {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--hover);
+  overflow-wrap: anywhere;
+}
+.ex-compare p {
+  white-space: pre-wrap;
+  margin: 0;
+  line-height: 1.6;
+}
+.ex-compare b {
+  font-size: 12px;
+  color: var(--fg2);
+}
+@media (max-width: 650px) {
+  .ex-compare .ex-columns {
+    grid-template-columns: 1fr;
+  }
+}
+.shell .ph .ex-layout .ph-choice strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .ex-layout .ph-pick {
   max-height: 65vh;
   overflow: auto;

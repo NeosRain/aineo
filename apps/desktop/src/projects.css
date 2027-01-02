@@ -4,7 +4,9 @@
 }
 .shell:has(.ph) .logo { background:var(--acc); color:var(--acc-fg); }
 .shell nav button[aria-current=true] { color: var(--acc); background: var(--acc-soft); font-weight:600; }
-.shell nav button:nth-child(6) { margin-top:14px; }
+.shell nav button:nth-child(7) { margin-top:14px; }
+.shell nav { overflow-y:auto; }
+.shell nav button { flex-shrink:0; }
 .ph { max-width:1150px; margin:auto; padding:3px 2px 24px; font-size:14px; overflow-wrap:anywhere; }
 .ph * { min-width:0; }
 .ph-stack { display:flex; flex-direction:column; gap:15px; }
