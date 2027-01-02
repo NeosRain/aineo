@@ -168,6 +168,57 @@ fn 发现共享组件和已有模拟器并去重() {
 }
 
 #[test]
+fn 只补齐缺失入口并保护手改文件() {
+    // 场景：Claude 入口缺失而 Codex 有手改，补齐后重试不覆盖
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    let skill = tmp.path().join("SKILL.md");
+    fs::write(&skill, "共用技能").unwrap();
+    change(
+        &h,
+        json!({"action":"resource","name":"审查","kind":"skill","target":skill}),
+    )
+    .unwrap();
+    let board = change(&h, create("甲", json!(["r1"]))).unwrap();
+    let path = &board.projects[0].path;
+    let codex = path.join(".agents/skills/neoflow-r1/SKILL.md");
+    let claude = path.join(".claude/skills/neoflow-r1/SKILL.md");
+    fs::write(&codex, "手动修改").unwrap();
+    fs::remove_file(&claude).unwrap();
+    let check = projects::check_skills(&h, "p2").unwrap();
+    assert!(check.managed);
+    assert_eq!(check.items[0].codex, "已改动");
+    assert_eq!(check.items[0].claude, "缺失");
+    assert!(!claude.exists());
+    assert!(projects::fill_skills(&h, "p2", 1).is_err());
+    let result = projects::fill_skills(&h, "p2", 2).unwrap();
+    assert_eq!(result.filled, 1);
+    assert_eq!(result.items[0].claude, "就绪");
+    assert_eq!(fs::read_to_string(codex).unwrap(), "手动修改");
+    assert_eq!(projects::fill_skills(&h, "p2", 2).unwrap().filled, 0);
+    fs::remove_file(&skill).unwrap();
+    fs::remove_file(&claude).unwrap();
+    let missing = projects::fill_skills(&h, "p2", 2).unwrap();
+    assert_eq!(missing.items[0].source, "缺失");
+    assert!(!claude.exists());
+}
+
+#[test]
+fn 既有目录只检查不补齐() {
+    // 场景：已登记的外部项目无入口时，不写入原工程
+    let tmp = tempfile::tempdir().unwrap();
+    let h = Home::new(tmp.path());
+    let path = tmp.path().join("existing");
+    fs::create_dir(&path).unwrap();
+    let mut import = create("已有", json!([]));
+    import["path"] = json!(path);
+    change(&h, import).unwrap();
+    assert!(!projects::check_skills(&h, "p1").unwrap().managed);
+    assert!(projects::fill_skills(&h, "p1", 1).is_err());
+    assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+}
+
+#[test]
 fn 新项目复用同一技能和步骤() {
     // 场景：两次建项引用同一个本地 Skill，工作流和指引可从磁盘重读。
     let tmp = tempfile::tempdir().unwrap();

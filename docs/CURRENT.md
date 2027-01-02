@@ -6,7 +6,7 @@
 | 核心库 | registry、launch、github-install、register-naming、activity 已合入 | M1 完成；#001 已修 |
 | 消息中心 | 单机器人、QQ 内发「帮助」看教程、Codex 与 CC Desk 会话按项目分类、运行中筛选和编号直发、专用 MCP、原生题号复核、脚本进度与通知、被动长测与故障核对 | [接入说明](messages.md) |
 | 开发项目 | 首页看最近提交、查进度、填目标复制给 AI，支持排期看板、想法、关联画板、归档合并、工作流模板和本机进度 | [项目与资源](projects.md) |
-| 元工具中心 | 本机 Skill、环境、组件与模拟器自动发现，新建项目预选复用并生成 Codex 和 Claude 技能入口。内置开工和 13 个多端适配 Skill | 扫描命令 `neoflow project discover`，桌面与 CLI 共用根目录。设备需借用与归还 |
+| 元工具中心 | 本机 Skill、环境、组件与模拟器自动发现，新建项目预选复用并生成 Codex 和 Claude 技能入口。内置开工和 13 个多端适配 Skill，项目详情可自检和补齐缺失入口 | 扫描命令 `neoflow project discover`，桌面与 CLI 共用根目录。设备需借用与归还 |
 | 安卓工作台 | 选设备后左键拖动、滚轮翻页、右键点按或框选批注。实时模式下点设备输入框后可键入英文，中文用右侧输入框或 Ctrl+V 写入设备剪贴板并粘贴。支持复制和项目会话直发。点「固定改前画面」或从批注页选「用原图固定基准」，改后点「对比当前」拖动查看，切换项目或设备清空基准 | 需要 PATH 中的 adb。将 scrcpy 2.7 的 scrcpy-server 放在安装根目录 tools/scrcpy-2.7/，校验值见 android/stream.rs。缺少文件或 WebCodecs 时显示截图模式。直发用 Node.js 24 和 Codex 或 CC Desk，标注图保存在本机 android-feedback，发送内容包括本机图片路径。 |
 | CLI | dev / project / message / list / info / register / uninstall / run / open / stop / install / update / check / mcp / version | 支持 --json |
 | MCP | `neoflow mcp`（stdio），40 个工具，写操作记入 `activity.jsonl`；不经手 key、不开放不可逆操作 | 含 list_projects、borrow_device、release_device |

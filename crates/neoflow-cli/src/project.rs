@@ -8,6 +8,14 @@ pub enum Project {
     List,
     /// 只读发现本机尚未登记的元工具
     Discover,
+    /// 检查项目 Skill。显式指定 --fill 和当前修订号才补齐缺失入口
+    Skills {
+        project: String,
+        #[arg(long, requires = "revision")]
+        fill: bool,
+        #[arg(long, requires = "fill")]
+        revision: Option<u64>,
+    },
     /// 查看本项目的开工指引和当前资源
     Brief { project: String },
     /// 按项目操作 JSON 修改看板，--revision 可防止覆盖并发更新
@@ -29,6 +37,12 @@ pub fn run(home: &Home, cmd: Project) -> Result<(), Box<dyn std::error::Error>> 
     let result = match cmd {
         Project::List => json!(projects::load(home)?),
         Project::Discover => json!(projects::discover(home)?),
+        Project::Skills {
+            project, revision, ..
+        } => json!(match revision {
+            Some(revision) => projects::fill_skills(home, &project, revision)?,
+            None => projects::check_skills(home, &project)?,
+        }),
         Project::Brief { project } => {
             println!("{}", projects::load(home)?.brief(&project)?);
             return Ok(());
