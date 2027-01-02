@@ -8,6 +8,10 @@
 .ph { max-width:1150px; margin:auto; padding:3px 2px 24px; font-size:14px; overflow-wrap:anywhere; }
 .ph * { min-width:0; }
 .ph-stack { display:flex; flex-direction:column; gap:15px; }
+.ph-git-pending { margin-left:auto; color:var(--acc); }
+.ph-git-file { padding-block:7px; border-bottom:1px solid var(--line); }
+.ph-git-file small { min-width:125px; }
+.ph-git-file code { white-space:pre-wrap; flex:1; }
 .ph-skill-check { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:10px; padding:14px; background:var(--surface); border-radius:10px; font-size:13px; }
 .ph-tools,.ph-tool-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr)); gap:10px; }
 .ph-tools .ph-grow small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

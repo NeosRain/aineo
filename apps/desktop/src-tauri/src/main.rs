@@ -156,6 +156,19 @@ async fn project_board(home: State<'_, Home>) -> Result<projects::Board, String>
 }
 
 #[tauri::command]
+async fn project_git(
+    home: State<'_, Home>,
+    project: Option<String>,
+) -> Result<Vec<projects::GitRow>, String> {
+    blocking(home, move |h| {
+        projects::load(h)
+            .map(|b| b.git_overview(project.as_deref()))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn project_commits(
     home: State<'_, Home>,
     ids: Vec<String>,
@@ -973,6 +986,7 @@ pub fn main() {
             project_skills,
             discover_tools,
             project_board,
+            project_git,
             project_commits,
             edit_projects,
             borrow_device,
