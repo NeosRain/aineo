@@ -3,6 +3,8 @@ mod builtin;
 mod devices;
 mod discovery;
 pub use discovery::{Discovery, discover};
+mod skills;
+pub use skills::{SkillReport, SkillStatus, check_skills, fill_skills};
 mod store;
 pub use devices::{Lease, Ticket, borrow, release};
 pub use store::load;

@@ -101,15 +101,7 @@ impl Store {
             if !skills.is_empty() {
                 instructions.push_str("\n## 共享 Skill\n\n按任务使用下列项目技能。内置适配指引可离线读取。本机引用通过上面的 brief 核对资源编号，以原件所在目录解析相对路径。已解除关联的技能请跳过。\n");
                 for r in &skills {
-                    if r.id.is_empty()
-                        || r.id.len() > 48
-                        || !r
-                            .id
-                            .bytes()
-                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-                    {
-                        return Err(invalid(dir, "技能编号无效"));
-                    }
+                    super::skills::validate_id(dir, &r.id)?;
                     instructions.push_str(&format!("- neoflow-{} · {}\n", r.id, r.name));
                 }
                 for provider in [".agents", ".claude"] {
@@ -126,20 +118,7 @@ impl Store {
                         fs::create_dir(&folder).map_err(io_error(&folder))?;
                         folders.push(folder.clone());
                         checked_child(&folder)?;
-                        let description =
-                            serde_json::to_string(&format!("任务涉及「{}」时复用该技能。", r.name))
-                                .map_err(|e| invalid(dir, e.to_string()))?;
-                        let guide = if let Some(skill) = super::builtin::find(&r.target) {
-                            format!("{}\n\n参考资料：[延伸阅读]({})", skill.guide, skill.source)
-                        } else {
-                            format!(
-                                "在本项目运行 `neoflow project brief {}`，核对当前项目和资源编号 `{}`。读取该行对应的 SKILL.md，按原件说明完成任务，相对路径从原件目录解析。缺失、项目不匹配或已解除关联时停止使用该技能。",
-                                p.id, r.id
-                            )
-                        };
-                        let body = format!(
-                            "---\nname: {name}\ndescription: {description}\n---\n\n{guide}\n"
-                        );
+                        let body = super::skills::entry_body(p, r)?;
                         let file = folder.join("SKILL.md");
                         let mut handle = fs::File::create_new(&file).map_err(io_error(&file))?;
                         created.push(file.clone());

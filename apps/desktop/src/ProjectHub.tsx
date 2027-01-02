@@ -26,6 +26,7 @@ import {
 } from "./model/projects";
 import { ProjectForm, ResourceForm } from "./ProjectForms";
 import { useTools } from "./useTools";
+import { SkillCheck } from "./SkillCheck";
 import { ProjectStart } from "./ProjectStart";
 import "./projects.css";
 
@@ -692,6 +693,9 @@ function ProjectDetail({
             元工具中心
           </button>
         </div>
+        {board.resources.some((r) => r.kind === "skill" && p.resources.includes(r.id)) && (
+          <SkillCheck key={board.revision} revision={board.revision} project={p.id} />
+        )}
         {!links.length && <small>在「编辑项目」里选择已有的 Skill、设备与工具。</small>}
         {board.resources
           .filter((r) => links.includes(r.id))

@@ -14,11 +14,19 @@
 
 在「我的项目 → 添加项目」填写目标，例如“安卓日程，适配平板分屏和折叠屏，复用液态玻璃”。桌面根据项目名、目标和所选流程的关键词预选元工具。已有登记排在发现项前面，安卓项目默认只选一个模拟器，名称含“专用”的资源由你手选。取消勾选可排除单项，关闭「自动复用」保留手选和模板项。选择「内置 · 多端适配」可套用验收流程。
 
-「元工具中心 → 多端适配」提供 13 个内置 Skill，点开可读指引和参考来源。另有通用开工 Skill。新项目在 `.agents/skills` 和 `.claude/skills` 下生成两套同名入口。内置技能包含离线正文。本机技能通过 `neoflow project brief 项目编号` 查找原件，命令和桌面需要共用根目录。既有目录只登记关联，后续编辑会更新 brief，磁盘入口只在创建时生成。
+「元工具中心 → 多端适配」提供 13 个内置 Skill，点开可读指引和参考来源。另有通用开工 Skill。新项目在 `.agents/skills` 和 `.claude/skills` 下生成两套同名入口。内置技能包含离线正文。本机技能通过 `neoflow project brief 项目编号` 查找原件，命令和桌面需要共用根目录。既有目录只登记关联，后续编辑会更新 brief，创建后可在项目详情补齐缺失入口。
 
 打开元工具中心或建项表单自动发现。可点「重新扫描」。检查 NeoFlow 根目录下的 skills、components 和 android-avd，用户目录的 .agents、.codex、.claude 下的 skills，配置的 Codex 和 Claude 目录、Android SDK、AVD 目录以及 PATH 中的常用工具。共享组件在 components 下每个子目录对应一项。扫描不运行工具。选中后保存项目或模板才登记，移除登记后原件仍可再次发现。
 
 命令行可先运行 `neoflow project discover` 获取候选，合并 `neoflow project list` 的已登记项，将所需编号放进 create 的 resources。命令行按提交的列表创建。
+
+## 检查项目 Skill
+
+打开「我的项目 → 项目详情 → 共用资源 → 检查 Skill」。表格分别显示原件和 Codex、Claude 两个入口的文件状态。若命令行与桌面指向不同的 NeoFlow 根目录，先在当前根目录使用配套 CLI 核对项目。项目移动后应先核对登记路径。
+
+「补齐缺失入口」只处理当前项目直接关联且原件可用的 Skill。适用于 NeoFlow 在本机 projects 下创建且仍保留两份开工指引的项目。已改动的入口由用户维护。登记已有项目只检查。解除关联后自行核对项目中留下的文件。
+
+命令行用 `neoflow project skills p2` 检查。需要补齐时，用 `neoflow project list` 查当前 revision，执行 `neoflow project skills p2 --fill --revision 3`，替换示例编号与修订号。文件检查不调用模型。
 
 ## 从已有项目开始
 

@@ -130,6 +130,22 @@ async fn android_input(
 }
 
 #[tauri::command]
+async fn project_skills(
+    home: State<'_, Home>,
+    project: String,
+    fill_revision: Option<u64>,
+) -> Result<projects::SkillReport, String> {
+    blocking(home, move |h| {
+        match fill_revision {
+            Some(revision) => projects::fill_skills(h, &project, revision),
+            None => projects::check_skills(h, &project),
+        }
+        .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn discover_tools(home: State<'_, Home>) -> Result<projects::Discovery, String> {
     blocking(home, |h| projects::discover(h).map_err(|e| e.to_string())).await
 }
@@ -954,6 +970,7 @@ pub fn main() {
             android_agent,
             android_frame,
             android_input,
+            project_skills,
             discover_tools,
             project_board,
             project_commits,
